@@ -275,7 +275,7 @@ final class VMSafetyTests: XCTestCase {
     private func randomCondition(_ rng: inout SystemRandomNumberGenerator, registers: Int) -> KCondition {
         let searches = EachOp.allCases.filter { KFieldScan.operations.contains($0) }
         let count = Int.random(in: 1...4, using: &rng)
-        func next(_ at: Int) -> Int32 {
+        func leads(_ at: Int) -> Int32 {
             switch Int.random(in: 0..<20, using: &rng) {
             case 0: return Int32.random(in: Int32.min...Int32.max, using: &rng)
             case 1..<8: return KCondition.accept
@@ -283,6 +283,7 @@ final class VMSafetyTests: XCTestCase {
             default: return at + 1 < count ? Int32(Int.random(in: at + 1..<count, using: &rng)) : KCondition.accept
             }
         }
+        func next(_ at: Int) -> KCondition.Exit { KCondition.Exit(next: leads(at), steps: Int.random(in: 0...9, using: &rng)) }
         func register() -> Int32 { Int.random(in: 0..<40, using: &rng) == 0 ? Int32.random(in: -2...Int32(registers), using: &rng) : Int32.random(in: 0..<Int32(registers), using: &rng) }
         let terms = (0..<count).map { at in
             KCondition.Term(test: KCondition.Test.allCases.randomElement(using: &rng) ?? .truthy, subject: KCondition.Subject.allCases.randomElement(using: &rng) ?? .item,

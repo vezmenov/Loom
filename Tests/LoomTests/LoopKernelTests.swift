@@ -170,6 +170,22 @@ final class LoopKernelTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "ents")?.asList?[3], .record(["x": .int(8), "v": .int(1)]))
     }
 
+    func testLoopThatEditsAListItAlsoReadsThroughAFunctionStaysAKernel() throws {
+        let (fast, slow) = try runtimes("""
+        state cells = map(range(40), i => i)
+        func pick(k) = [any(range(3), q => q == k), cells][1]
+        on step(n) { for i in range(n) { cells[i] = pick(1)[i] + 1 } }
+        VStack { Text("loops") }
+        """)
+        for _ in 0..<3 {
+            fast.handle("step", [.int(40)])
+            slow.handle("step", [.int(40)])
+        }
+        assertSame(fast, slow, "step")
+        XCTAssertFalse(fast.loopKernels.isEmpty)
+        XCTAssertEqual(fast.value(of: "cells")?.asList?[5], .int(8))
+    }
+
     func testLoopKernelFallbackKeepsConditionallyAssignedLocals() throws {
         let (fast, slow) = try runtimes("""
         state items = map(range(40), i => ["id": i, "pinned": i == 30, "title": "t"])

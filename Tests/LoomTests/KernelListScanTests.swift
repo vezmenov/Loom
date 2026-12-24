@@ -143,23 +143,23 @@ final class KernelListScanTests: XCTestCase {
         }
     }
 
-    func testScansChargeOnlyTheRowsBeforeTheHit() throws {
+    func testScansChargeTheRowsUpToTheHit() throws {
         let id = LoomFieldSite.make("id")
         let items = Value.list((0..<10).map { .int($0) })
         for (op, comparison) in [(EachOp.find, BinaryOp.eq), (.findIndex, .eq), (.any, .eq), (.all, .ne)] {
             let (fused, _, program) = try pair(op, [.local(1), .slot(1), .binary(comparison)])
-            for (key, passed) in [(0, 0), (9, 9), (10, 10)] {
+            for (key, read) in [(0, 1), (9, 10), (10, 10)] {
                 var steps = 0
                 XCTAssertNotNil(fused.run([items, .int(key)], ValueBuffer([.null]), nil, program, &steps))
-                XCTAssertEqual(steps, fused.baseCost + 4 * passed)
+                XCTAssertEqual(steps, fused.baseCost + 2 * read)
             }
         }
         let rows = Value.list((0..<10).map { .record(["id": .bool($0 == 6)]) })
-        for (body, passed, cost) in [([Instr.localField(1, id)], 6, 3), ([.localField(1, id), .unary(.not)], 0, 4)] {
+        for (body, read, cost) in [([Instr.local(1), .field(id)], 7, 2), ([.localField(1, id)], 7, 3), ([.localField(1, id), .unary(.not)], 1, 4)] {
             let (fused, _, program) = try pair(.any, body)
             var steps = 0
             XCTAssertEqual(fused.run([rows], ValueBuffer([.null]), nil, program, &steps), .bool(true))
-            XCTAssertEqual(steps, fused.baseCost + cost * passed)
+            XCTAssertEqual(steps, fused.baseCost + cost * read)
         }
     }
 
@@ -167,20 +167,20 @@ final class KernelListScanTests: XCTestCase {
         let rows = (0..<10).map { Value.record(["id": .int($0)]) }
         for op in [EachOp.count, .filter] {
             var cache: UInt64 = 0, steps = VM.stepLimit - 10
-            XCTAssertNil(KFieldScan(op: op, test: .truthy, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
+            XCTAssertNil(KFieldScan(op: op, test: .truthy, rowCost: 2, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
             XCTAssertEqual(steps, VM.stepLimit + 2)
             steps = VM.stepLimit - 10
-            XCTAssertNil(KFieldScan(op: op, test: .falsy, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
+            XCTAssertNil(KFieldScan(op: op, test: .falsy, rowCost: 4, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
             XCTAssertEqual(steps, VM.stepLimit + 2)
             steps = VM.stepLimit - 10
-            XCTAssertNil(KFieldScan(op: op, test: .itemEqual, cache: 0).runItems(rows, .int(1), &steps))
+            XCTAssertNil(KFieldScan(op: op, test: .itemEqual, rowCost: 2, cache: 0).runItems(rows, .int(1), &steps))
             XCTAssertEqual(steps, VM.stepLimit + 2)
         }
-        var cache: UInt64 = 0, steps = VM.stepLimit - 29
-        XCTAssertNil(KFieldScan(op: .map, test: .value, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
-        XCTAssertEqual(steps, VM.stepLimit - 29)
-        steps = VM.stepLimit - 30
-        XCTAssertEqual(KFieldScan(op: .map, test: .value, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps), .list((0..<10).map { .int($0) }))
+        var cache: UInt64 = 0, steps = VM.stepLimit - 19
+        XCTAssertNil(KFieldScan(op: .map, test: .value, rowCost: 2, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps))
+        XCTAssertEqual(steps, VM.stepLimit - 19)
+        steps = VM.stepLimit - 20
+        XCTAssertEqual(KFieldScan(op: .map, test: .value, rowCost: 2, cache: 0).run(rows, .null, &cache, ["id"], 0, &steps), .list((0..<10).map { .int($0) }))
         XCTAssertEqual(steps, VM.stepLimit)
     }
 
@@ -240,25 +240,25 @@ final class KernelListScanTests: XCTestCase {
                    callees: [], sInit: [.null], values: 1, lists: 1, result: 0, baseCost: 1, usesEnvironment: false) != nil
         }
         for op in EachOp.allCases {
-            XCTAssertEqual(builds(KFieldScan(op: op, test: .value, cache: 0), .scanFieldV), op == .map)
-            XCTAssertFalse(builds(KFieldScan(op: op, test: .value, cache: 0), .scanFieldS))
+            XCTAssertEqual(builds(KFieldScan(op: op, test: .value, rowCost: 2, cache: 0), .scanFieldV), op == .map)
+            XCTAssertFalse(builds(KFieldScan(op: op, test: .value, rowCost: 2, cache: 0), .scanFieldS))
             for test in [KFieldScan.Test.itemEqual, .itemUnequal, .truthy, .falsy] {
-                XCTAssertEqual(builds(KFieldScan(op: op, test: test, cache: 0), .scanFieldV), op == .find || op == .filter)
-                XCTAssertEqual(builds(KFieldScan(op: op, test: test, cache: 0), .scanFieldS), [.findIndex, .any, .all, .count].contains(op))
+                XCTAssertEqual(builds(KFieldScan(op: op, test: test, rowCost: 2, cache: 0), .scanFieldV), op == .find || op == .filter)
+                XCTAssertEqual(builds(KFieldScan(op: op, test: test, rowCost: 2, cache: 0), .scanFieldS), [.findIndex, .any, .all, .count].contains(op))
             }
         }
-        XCTAssertTrue(builds(KFieldScan(op: .any, test: .itemEqual, cache: 0), .scanFieldS, names: []))
-        XCTAssertFalse(builds(KFieldScan(op: .any, test: .truthy, cache: 0), .scanFieldS, names: []))
-        XCTAssertFalse(builds(KFieldScan(op: .any, test: .truthy, cache: 1), .scanFieldS))
-        XCTAssertFalse(builds(KFieldScan(op: .any, test: .falsy, readsKeyField: true, cache: 0), .scanFieldS))
-        XCTAssertNil(KFieldScan(KFieldScan(op: .any, test: .value, cache: 0).packed))
-        XCTAssertNil(KFieldScan(7 << 4 | Int32(EachOp.any.rawValue)))
-        for test in [KFieldScan.Test.equal, .unequal, .itemEqual, .itemUnequal, .truthy, .falsy] {
-            let scan = KFieldScan(KFieldScan(op: .filter, test: test, readsKeyField: test.comparesKey, cache: 32768).packed)
+        XCTAssertTrue(builds(KFieldScan(op: .any, test: .itemEqual, rowCost: 2, cache: 0), .scanFieldS, names: []))
+        XCTAssertFalse(builds(KFieldScan(op: .any, test: .truthy, rowCost: 2, cache: 0), .scanFieldS, names: []))
+        XCTAssertFalse(builds(KFieldScan(op: .any, test: .truthy, rowCost: 2, cache: 1), .scanFieldS))
+        XCTAssertFalse(builds(KFieldScan(op: .any, test: .falsy, rowCost: 0, cache: 0), .scanFieldS))
+        XCTAssertNil(KFieldScan(KFieldScan(op: .any, test: .value, rowCost: 2, cache: 0).packed))
+        XCTAssertNil(KFieldScan(2 << 7 | 7 << 4 | Int32(EachOp.any.rawValue)))
+        for (test, rowCost) in [(KFieldScan.Test.equal, 5), (.unequal, 6), (.itemEqual, 2), (.itemUnequal, 3), (.truthy, 2), (.falsy, 4)] {
+            let scan = KFieldScan(KFieldScan(op: .filter, test: test, rowCost: rowCost, cache: 32768).packed)
             XCTAssertEqual(scan?.test, test)
             XCTAssertEqual(scan?.op, .filter)
             XCTAssertEqual(scan?.cache, 32768)
-            XCTAssertEqual(scan?.readsKeyField, test.comparesKey)
+            XCTAssertEqual(scan?.rowCost, rowCost)
         }
     }
 }

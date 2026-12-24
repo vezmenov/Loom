@@ -84,15 +84,15 @@ final class KernelFieldScanTests: XCTestCase {
         }
     }
 
-    func testFieldScanChargesOnlyTheRowsBeforeTheHit() throws {
+    func testFieldScanChargesTheRowsUpToTheHit() throws {
         let rows = Value.list((0..<10).map { .record(["id": .int($0)]) })
         for (op, comparison) in [(EachOp.find, BinaryOp.eq), (.findIndex, .eq), (.any, .eq), (.all, .ne)] {
             let (fused, general, program) = try pair(op, 0, [.localField(0, LoomFieldSite.make("id"))], [.slot(1)], comparison, speculate: true)
-            for (key, passed) in [(0, 0), (9, 9), (10, 10)] {
+            for (key, read) in [(0, 1), (9, 10), (10, 10)] {
                 check([rows, .int(key)], [], fused, general, program, "\(op) \(key)")
                 var steps = 0
                 XCTAssertNotNil(fused.run([rows, .int(key)], ValueBuffer([]), nil, program, &steps))
-                XCTAssertEqual(steps, fused.baseCost + 5 * passed)
+                XCTAssertEqual(steps, fused.baseCost + 5 * read)
             }
         }
     }
@@ -101,7 +101,7 @@ final class KernelFieldScanTests: XCTestCase {
         let rows = (0..<10).map { Value.record(["id": .int($0)]) }
         for op in [EachOp.find, .findIndex, .any, .count, .filter] {
             var cache: UInt64 = 0, steps = VM.stepLimit - 12
-            XCTAssertNil(KFieldScan(op: op, test: .equal, cache: 0).run(rows, .int(-1), &cache, ["id"], 0, &steps))
+            XCTAssertNil(KFieldScan(op: op, test: .equal, rowCost: 5, cache: 0).run(rows, .int(-1), &cache, ["id"], 0, &steps))
             XCTAssertEqual(steps, VM.stepLimit + 3)
         }
     }
@@ -200,7 +200,7 @@ final class KernelFieldScanTests: XCTestCase {
 
     func testFieldScanBytecodeIsValidated() {
         func builds(_ op: KOp, _ operation: EachOp, cache: Int32 = 0, list: Int32 = 0, key: Int32 = 0, name: Int32 = 0) -> Bool {
-            let scan = KFieldScan(op: operation, test: .equal, cache: cache)
+            let scan = KFieldScan(op: operation, test: .equal, rowCost: 5, cache: cache)
             return Kernel(code: [KI(op: op, d: 0, a: list, b: key, c: scan.packed, e: name), KI(op: .ret)], consts: [], names: ["id"], caches: 1, shapes: [], operands: [],
                           callees: [], sInit: [.null], values: 1, lists: 1, result: 0, baseCost: 1, usesEnvironment: false) != nil
         }

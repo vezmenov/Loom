@@ -18,11 +18,11 @@ final class KernelFieldSumTests: XCTestCase {
                 let expected = VM.eval(expression, slots: [rows], locals: [], env: nil, program: program)
                 var plainSteps = 0
                 XCTAssertEqual(plain.run([rows], ValueBuffer([]), nil, program, &plainSteps), expected)
-                XCTAssertEqual(plainSteps, plain.baseCost + 3 * values.count + values.reduce(0) { $0 + VM.cost($1) })
+                XCTAssertEqual(plainSteps, plain.baseCost + field.rowSteps * values.count + values.reduce(0) { $0 + VM.cost($1) })
                 var scalarSteps = 0
                 if values.allSatisfy({ KS($0) != nil }) {
                     XCTAssertEqual(speculative.run([rows], ValueBuffer([]), nil, program, &scalarSteps), expected)
-                    XCTAssertEqual(scalarSteps, speculative.baseCost + 3 * values.count)
+                    XCTAssertEqual(scalarSteps, speculative.baseCost + field.rowSteps * values.count)
                 } else {
                     XCTAssertNil(speculative.run([rows], ValueBuffer([]), nil, program, &scalarSteps))
                     XCTAssertEqual(scalarSteps, 0)

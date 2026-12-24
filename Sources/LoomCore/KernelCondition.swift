@@ -49,6 +49,13 @@ struct KCondition {
         case item, field, fixed
     }
 
+    struct Exit: Equatable {
+        var next: Int32
+        var steps = 0
+
+        func after(_ more: Int) -> Exit { Exit(next: next, steps: steps + more) }
+    }
+
     struct Term {
         var test: Test
         var subject: Subject
@@ -57,8 +64,8 @@ struct KCondition {
         var cache: Int32 = 0
         var name: Int32 = 0
         var chargesValue = false
-        var whenTrue = KCondition.accept
-        var whenFalse = KCondition.reject
+        var whenTrue = Exit(next: KCondition.accept)
+        var whenFalse = Exit(next: KCondition.reject)
     }
 
     static let accept: Int32 = -1
@@ -74,8 +81,9 @@ struct KCondition {
     func isValid(register: (Int32) -> Bool, cache: (Int32) -> Bool, name: (Int32) -> Bool) -> Bool {
         guard KFieldScan.operations.contains(op), rowCost > 0, rowCost <= VM.stepLimit, !terms.isEmpty, terms.count <= KCondition.termLimit else { return false }
         for (at, term) in terms.enumerated() {
-            func leadsOn(_ next: Int32) -> Bool {
-                next == KCondition.accept || next == KCondition.reject || Int(next) > at && Int(next) < terms.count
+            func leadsOn(_ exit: Exit) -> Bool {
+                guard exit.steps >= 0, exit.steps <= VM.stepLimit else { return false }
+                return exit.next == KCondition.accept || exit.next == KCondition.reject || Int(exit.next) > at && Int(exit.next) < terms.count
             }
             guard leadsOn(term.whenTrue), leadsOn(term.whenFalse), register(term.key) else { return false }
             switch term.subject {
@@ -131,7 +139,9 @@ struct KCondition {
                     accepted = KCondition.accepts(terms[next], rows, at, keys[Int(terms[next].fixed)], keys[key], &place, names, &membership, site + next, &steps)
                     if terms[next].subject == .field { cache[Int(terms[next].cache)] = place }
                 }
-                next = Int(accepted == true ? terms[next].whenTrue : terms[next].whenFalse)
+                let exit = accepted == true ? terms[next].whenTrue : terms[next].whenFalse
+                steps += exit.steps
+                next = Int(exit.next)
             } while next >= 0
             return next == Int(KCondition.accept)
         }
@@ -164,7 +174,7 @@ struct KCondition {
         let value: Value
         switch term.subject {
         case .item: value = rows[at]
-        case .field: value = KMath.field(rows[at], &cache, names, term.name)
+        case .field: value = KMath.field(rows[at], &cache, names, term.name, &steps)
         case .fixed: value = fixed
         }
         switch term.test {
@@ -203,12 +213,12 @@ struct KVerdict {
 
 indirect enum KRowExpression {
     case item(LoomFieldSite?)
-    case fixed(Instr, LoomFieldSite?)
+    case fixed(Instr, LoomFieldSite?, steps: Int)
     case compare(BinaryOp, KRowExpression, KRowExpression)
     case contains(KRowExpression, KRowExpression)
     case not(KRowExpression)
-    case both(KRowExpression, KRowExpression)
-    case either(KRowExpression, KRowExpression)
+    case both(KRowExpression, KRowExpression, skips: Bool)
+    case either(KRowExpression, KRowExpression, skips: Bool)
 
     var readsItem: Bool {
         if case .item = self { return true }
@@ -223,7 +233,7 @@ indirect enum KRowExpression {
     }
 
     private var plainConstant: Value? {
-        if case let .fixed(.push(value), nil) = self, !value.isCollection { return value }
+        if case let .fixed(.push(value), nil, _) = self, !value.isCollection { return value }
         return nil
     }
 
@@ -231,7 +241,7 @@ indirect enum KRowExpression {
         switch self {
         case .item, .fixed, .compare, .contains: return 1
         case let .not(inner): return inner.leaves
-        case let .both(left, right), let .either(left, right): return left.leaves + right.leaves
+        case let .both(left, right, _), let .either(left, right, _): return left.leaves + right.leaves
         }
     }
 
@@ -244,12 +254,13 @@ indirect enum KRowExpression {
         }
     }
 
-    static func cost(_ code: [Instr]) -> Int {
-        code.reduce(0) { total, instruction in
-            switch instruction {
-            case .localField, .shortCircuit: return total + 2
-            default: return total + 1
-            }
+    var leadingSteps: Int {
+        switch self {
+        case let .item(field): return field == nil ? 1 : 2
+        case let .fixed(_, _, steps): return steps
+        case let .compare(_, left, right), let .contains(left, right): return left.leadingSteps + right.leadingSteps + 1
+        case let .not(inner): return inner.leadingSteps
+        case let .both(left, _, _), let .either(left, _, _): return left.leadingSteps
         }
     }
 
@@ -265,23 +276,24 @@ indirect enum KRowExpression {
             at += 1
             switch instruction {
             case .push, .slot:
-                stack.append(.fixed(instruction, nil))
+                stack.append(.fixed(instruction, nil, steps: 1))
             case let .local(local):
                 guard Int(local) <= item else { return nil }
-                stack.append(Int(local) == item ? .item(nil) : .fixed(instruction, nil))
+                stack.append(Int(local) == item ? .item(nil) : .fixed(instruction, nil, steps: 1))
             case let .localField(local, field):
                 guard Int(local) <= item else { return nil }
-                stack.append(Int(local) == item ? .item(field) : .fixed(.local(local), field))
+                stack.append(Int(local) == item ? .item(field) : .fixed(.local(local), field, steps: 2))
             case let .makeList(count):
                 guard Int(count) <= stack.count else { return nil }
                 let items = stack.suffix(Int(count)).compactMap(\.plainConstant)
                 guard items.count == Int(count) else { return nil }
                 stack.removeLast(items.count)
-                stack.append(.fixed(.push(.list(items)), nil))
+                let list = Value.list(items)
+                stack.append(.fixed(.push(list), nil, steps: items.count + 1 + (LoomRuntimeLimits.consumed(list) >> 4)))
             case let .field(field):
                 switch stack.popLast() {
                 case .item(nil)?: stack.append(.item(field))
-                case let .fixed(start, nil)?: stack.append(.fixed(start, field))
+                case let .fixed(start, nil, steps)?: stack.append(.fixed(start, field, steps: steps + 1))
                 default: return nil
                 }
             case .unary(.not):
@@ -289,7 +301,7 @@ indirect enum KRowExpression {
                 stack.append(.not(inner))
             case let .binary(connective) where connective == .and || connective == .or:
                 guard let right = stack.popLast(), let left = stack.popLast(), right.isOperand else { return nil }
-                stack.append(connective == .and ? .both(left, right) : .either(left, right))
+                stack.append(connective == .and ? .both(left, right, skips: false) : .either(left, right, skips: false))
             case let .binary(comparison):
                 guard let right = stack.popLast(), let left = stack.popLast(), right.isOperand, left.isOperand,
                       KCondition.Test(comparison, keyFirst: false) != nil else { return nil }
@@ -300,7 +312,7 @@ indirect enum KRowExpression {
             case let .shortCircuit(op, target):
                 guard op != .coalesce, Int(target) > at, Int(target) <= range.upperBound, let left = stack.popLast(),
                       let right = parse(code, at..<Int(target), item) else { return nil }
-                stack.append(op == .and ? .both(left, right) : .either(left, right))
+                stack.append(op == .and ? .both(left, right, skips: true) : .either(left, right, skips: true))
                 at = Int(target)
             default:
                 return nil

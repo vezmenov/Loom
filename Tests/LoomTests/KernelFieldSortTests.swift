@@ -17,7 +17,7 @@ final class KernelFieldSortTests: XCTestCase {
                     let expected = VM.eval(expression, slots: [rows], locals: [], env: nil, program: program)
                     var steps = 0
                     XCTAssertEqual(kernel.run([rows], ValueBuffer([]), nil, program, &steps), expected)
-                    XCTAssertEqual(steps, kernel.baseCost + 3 * values.count + values.reduce(0) { $0 + VM.cost($1) })
+                    XCTAssertEqual(steps, kernel.baseCost + field.rowSteps * values.count + values.reduce(0) { $0 + VM.cost($1) })
                 }
                 let rows = Value.list([.record(["rank": 1, "id": 1]), .record(["unused": 2]), .record(["rank": 1, "id": 2])])
                 var steps = 0

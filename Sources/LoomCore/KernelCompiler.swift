@@ -343,6 +343,11 @@ struct KCompiler {
         cost = next
     }
 
+    func stepChange(_ delta: Int) throws -> Int32 {
+        guard let change = Int32(exactly: delta) else { throw KFail() }
+        return change
+    }
+
     func loopInvariant(_ k: KV) -> Bool {
         switch k {
         case .local: return true
@@ -961,6 +966,7 @@ struct KCompiler {
     private mutating func ternary(_ cond: KV, _ code0: [Instr], _ a: Range<Int>, _ b: Range<Int>, _ env: inout KEnv) throws -> KV {
         if case let .c(v) = cond {
             let r = v.isTruthy ? a : b
+            if v.isTruthy { cost += 1 }
             return try run(code0, r.lowerBound, r.upperBound, &env)
         }
         let (scalar, reg) = try condition(cond)
@@ -995,12 +1001,12 @@ struct KCompiler {
         popScope()
         bufB = code
         code = saved
-        cost = before + 2 + Swift.max(costA, costB)
+        cost = before + costB
         let jf = code.count
         try emit(KI(op: scalar ? .jmpF : .jmpFV, a: 0, b: reg))
         try relocate(bufA, by: code.count)
         let j = code.count
-        try emit(KI(op: .jmp, a: 0))
+        try emit(KI(op: .jmp, a: 0, e: try stepChange(costA + 1 - costB)))
         code[jf].a = Int32(code.count)
         try relocate(bufB, by: code.count)
         code[j].a = Int32(code.count)
@@ -1051,13 +1057,13 @@ struct KCompiler {
         popScope()
         let kept = code
         code = saved
-        cost = before + 1 + costRight
+        cost = before
         let skip = code.count
         let jump: KOp = jumpsWhenTrue ? (scalar ? .jmpT : .jmpTV) : (scalar ? .jmpF : .jmpFV)
         try emit(KI(op: jump, a: 0, b: reg))
         try relocate(evaluated, by: code.count)
         let end = code.count
-        try emit(KI(op: .jmp, a: 0))
+        try emit(KI(op: .jmp, a: 0, e: try stepChange(costRight)))
         code[skip].a = Int32(code.count)
         try relocate(kept, by: code.count)
         code[end].a = Int32(code.count)
@@ -1095,8 +1101,8 @@ struct KCompiler {
             if mark >= 0 {
                 try emit(KI(op: .stMark, d: mark))
             }
-            let result = try run(callee.code, 0, callee.code.count, &env)
-            try charge(result)
+            let result = try charge(try run(callee.code, 0, callee.code.count, &env))
+            cost -= callee.savedCallSteps
             if let key, impureOps == savedImpure {
                 let delta = try newS()
                 try emit(KI(op: .stDiff, d: delta, a: mark))
@@ -1119,14 +1125,33 @@ struct KCompiler {
         return add.b
     }
 
-    private mutating func charge(_ result: KV) throws {
+    private mutating func charge(_ result: KV) throws -> KV {
         switch result {
+        case .s: break
+        case let .slot(s) where volatileSlots.contains(s): break
         case let .c(v): cost += VM.cost(v)
         case let .tuple(items): cost += items.count
         case let .rec(lit, _): cost += literals[Int(lit)].source.count
-        case let .v(r): try emit(KI(op: .charge, a: r))
-        default: break
+        case let .range(args):
+            let start = try operandList(args)
+            let count = try newS()
+            let mark = try newS()
+            let added = try newS()
+            try emit(KI(op: .stMark, d: mark))
+            try emit(KI(op: .rangeInit, d: try newS(), a: count, b: Int32(args.count), c: start))
+            try emit(KI(op: .stDiff, d: added, a: mark))
+            try emit(KI(op: .ssub, d: count, a: count, b: added))
+            try emit(KI(op: .stAdd, a: count))
+        case .v, .local, .slot, .elem, .selem, .field, .indexK, .lidx:
+            if loadedScalar(result) != nil { break }
+            let loaded = try toBox(result)
+            try emit(KI(op: .charge, a: loaded))
+            switch result {
+            case .field, .indexK, .lidx: return .v(loaded)
+            default: break
+            }
         }
+        return result
     }
 
     private mutating func loadList(_ source: KV) throws -> Int32 {
@@ -1143,10 +1168,10 @@ struct KCompiler {
         return list
     }
 
-    private mutating func fieldScan(_ op: EachOp, _ body: [Instr], _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
+    private mutating func fieldScan(_ op: EachOp, _ body: Expr, _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
         guard op == .map || KFieldScan.operations.contains(op), !looping, inPlaceSlot == nil else { return nil }
         if case .range = source { return nil }
-        var rest = body[...]
+        var rest = body.code[...]
         var field: LoomFieldSite?
         switch rest.popFirst() {
         case let .localField(local, site)? where Int(local) == base:
@@ -1165,7 +1190,7 @@ struct KCompiler {
             case .unary(.not)? where op != .map && rest.count == 1: test = .falsy
             default: return nil
             }
-            return try emitScan(KFieldScan(op: op, test: test, cache: newCache()), source, key: .c(.null), field)
+            return try emitScan(KFieldScan(op: op, test: test, rowCost: body.rowSteps, cache: newCache()), source, key: .c(.null), field)
         }
         guard op != .map else { return nil }
         let negated: Bool
@@ -1198,19 +1223,26 @@ struct KCompiler {
         } else {
             test = negated ? .unequal : .equal
         }
-        return try emitScan(KFieldScan(op: op, test: test, readsKeyField: keyField != nil, cache: field == nil ? 0 : newCache()), source, key: key, field)
+        return try emitScan(KFieldScan(op: op, test: test, rowCost: body.rowSteps, cache: field == nil ? 0 : newCache()), source, key: key, field)
     }
 
-    private mutating func conditionScan(_ op: EachOp, _ body: [Instr], _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
+    private mutating func conditionScan(_ op: EachOp, _ body: Expr, _ base: Int, _ source: KV, _ env: KEnv) throws -> KV? {
         guard KFieldScan.operations.contains(op), !looping, inPlaceSlot == nil else { return nil }
         if case .range = source { return nil }
-        guard let parsed = KRowExpression.parse(body, item: base), parsed.leaves <= KCondition.termLimit, parsed.leaves > 1 || parsed.leadsAlone else { return nil }
+        guard let parsed = KRowExpression.parse(body.code, item: base), parsed.leaves <= KCondition.termLimit, parsed.leaves > 1 || parsed.leadsAlone else { return nil }
         var terms: [KCondition.Term] = []
-        guard try lower(parsed, to: &terms, whenTrue: KCondition.accept, whenFalse: KCondition.reject, isResult: true, env) else { return nil }
+        guard try lower(parsed, to: &terms, whenTrue: KCondition.Exit(next: KCondition.accept), whenFalse: KCondition.Exit(next: KCondition.reject), isResult: true, env) else { return nil }
         let list = try loadList(source)
-        let condition = KCondition(op: op, rowCost: KRowExpression.cost(body) + 1, terms: terms)
+        var rowCost = 1 + parsed.leadingSteps
+        if body.fast != .none {
+            rowCost = body.rowSteps
+            for at in terms.indices {
+                terms[at].whenTrue.steps = 0
+                terms[at].whenFalse.steps = 0
+            }
+        }
+        let condition = KCondition(op: op, rowCost: rowCost, terms: terms)
         conditions.append(condition)
-        cost += 2
         if condition.returnsValue {
             let result = try newV()
             try emit(KI(op: .scanRowsV, d: result, a: list, b: Int32(conditions.count - 1)))
@@ -1221,18 +1253,20 @@ struct KCompiler {
         return .s(result)
     }
 
-    private mutating func lower(_ expression: KRowExpression, to terms: inout [KCondition.Term], whenTrue: Int32, whenFalse: Int32, isResult: Bool, _ env: KEnv) throws -> Bool {
+    private mutating func lower(_ expression: KRowExpression, to terms: inout [KCondition.Term], whenTrue: KCondition.Exit, whenFalse: KCondition.Exit, isResult: Bool, _ env: KEnv) throws -> Bool {
         switch expression {
         case let .not(inner):
-            return try lower(inner, to: &terms, whenTrue: whenFalse, whenFalse: whenTrue, isResult: false, env)
-        case let .both(left, right):
-            let next = Int32(terms.count + left.leaves)
-            return try lower(left, to: &terms, whenTrue: next, whenFalse: whenFalse, isResult: false, env)
-                && lower(right, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, isResult: isResult, env)
-        case let .either(left, right):
-            let next = Int32(terms.count + left.leaves)
-            return try lower(left, to: &terms, whenTrue: whenTrue, whenFalse: next, isResult: isResult, env)
-                && lower(right, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, isResult: isResult, env)
+            return try lower(inner, to: &terms, whenTrue: whenFalse.after(1), whenFalse: whenTrue.after(1), isResult: false, env)
+        case let .both(left, right, skips):
+            let next = KCondition.Exit(next: Int32(terms.count + left.leaves), steps: right.leadingSteps + (skips ? 1 : 0))
+            let joined = skips ? 0 : 1
+            return try lower(left, to: &terms, whenTrue: next, whenFalse: whenFalse.after(skips ? 1 : right.leadingSteps + 1), isResult: false, env)
+                && lower(right, to: &terms, whenTrue: whenTrue.after(joined), whenFalse: whenFalse.after(joined), isResult: isResult, env)
+        case let .either(left, right, skips):
+            let next = KCondition.Exit(next: Int32(terms.count + left.leaves), steps: right.leadingSteps + (skips ? 1 : 0))
+            let joined = skips ? 0 : 1
+            return try lower(left, to: &terms, whenTrue: whenTrue.after(skips ? 1 : right.leadingSteps + 1), whenFalse: next, isResult: isResult, env)
+                && lower(right, to: &terms, whenTrue: whenTrue.after(joined), whenFalse: whenFalse.after(joined), isResult: isResult, env)
         case .item, .fixed:
             return try term(.truthy, expression, nil, to: &terms, whenTrue: whenTrue, whenFalse: whenFalse, chargesValue: isResult, env)
         case let .compare(comparison, left, right):
@@ -1249,7 +1283,7 @@ struct KCompiler {
     }
 
     private mutating func term(_ test: KCondition.Test, _ subject: KRowExpression, _ key: KRowExpression?, to terms: inout [KCondition.Term],
-                               whenTrue: Int32, whenFalse: Int32, chargesValue: Bool, _ env: KEnv) throws -> Bool {
+                               whenTrue: KCondition.Exit, whenFalse: KCondition.Exit, chargesValue: Bool, _ env: KEnv) throws -> Bool {
         var term = KCondition.Term(test: test, subject: .item, chargesValue: chargesValue, whenTrue: whenTrue, whenFalse: whenFalse)
         var constant = false
         switch subject {
@@ -1259,7 +1293,7 @@ struct KCompiler {
             term.cache = newCache()
             _ = newCache()
             term.name = site(field)
-        case let .fixed(start, field):
+        case let .fixed(start, field, _):
             guard let value = try fixedValue(start, field, env) else { return false }
             if case .c = value { constant = true }
             term.subject = .fixed
@@ -1267,7 +1301,7 @@ struct KCompiler {
         default: return false
         }
         if let key {
-            guard case let .fixed(start, field) = key, let value = try fixedValue(start, field, env) else { return false }
+            guard case let .fixed(start, field, _) = key, let value = try fixedValue(start, field, env) else { return false }
             if case .c = value, constant { return false }
             term.key = try toBox(value)
         } else if constant {
@@ -1298,7 +1332,6 @@ struct KCompiler {
         let keyOperand = try operand(key)
         let list = try loadList(source)
         let name = field.map { site($0) } ?? 0
-        cost += 2
         if scan.returnsValue {
             let result = try newV()
             try emit(KI(op: .scanFieldV, d: result, a: list, b: keyOperand, c: scan.packed, e: name))
@@ -1313,25 +1346,25 @@ struct KCompiler {
         guard f >= 0, Int(f) < program.count, op != .groupBy else { throw KFail() }
         guard depth % VM.tailDepthUnit + 1 < VM.callDepthLimit else { throw KFail() }
         if (op == .sum || op == .sortBy), !looping, nest == 0, inPlaceSlot == nil, case let .slot(slot) = source {
+            let row = Int32(program[Int(f)].rowSteps)
             let body = program[Int(f)].code
             var field: LoomFieldSite?
             if body.count == 2, case let .local(local) = body[0], local == Int32(base), case let .field(site) = body[1] { field = site }
             if body.count == 1, case let .localField(local, site) = body[0], local == Int32(base) { field = site }
             if let field {
                 let name = site(field), cache = newCache()
-                cost += 2
                 if op == .sortBy {
                     let result = try newV()
-                    try emit(KI(op: .sortSlotFieldV, d: result, a: slot, c: cache, e: name))
+                    try emit(KI(op: .sortSlotFieldV, d: result, a: slot, b: row, c: cache, e: name))
                     return .v(result)
                 }
                 if speculate {
                     let result = try newS()
-                    try emit(KI(op: .sumSlotFieldS, d: result, a: slot, c: cache, e: name))
+                    try emit(KI(op: .sumSlotFieldS, d: result, a: slot, b: row, c: cache, e: name))
                     return .s(result)
                 }
                 let result = try newV()
-                try emit(KI(op: .sumSlotFieldV, d: result, a: slot, c: cache, e: name))
+                try emit(KI(op: .sumSlotFieldV, d: result, a: slot, b: row, c: cache, e: name))
                 return .v(result)
             }
         }
@@ -1349,13 +1382,12 @@ struct KCompiler {
                 let centerReg = try toScalar(.slot(center))
                 let args = try operandList([.s(centerReg), .c(limit)])
                 let result = try newV()
-                cost += 2
                 try emit(KI(op: .filterSlotFieldDistanceS, d: result, a: slot, b: args, c: cache, e: name))
                 return .v(result)
             }
         }
-        if let result = try fieldScan(op, program[Int(f)].code, base, source, env) { return result }
-        if let result = try conditionScan(op, program[Int(f)].code, base, source, env) { return result }
+        if let result = try fieldScan(op, program[Int(f)], base, source, env) { return result }
+        if let result = try conditionScan(op, program[Int(f)], base, source, env) { return result }
         // sortBy collects the keys like map, then sorts the loaded source list by them (`sortList`), so it needs that list.
         if op == .sortBy, case .range = source { throw KFail() }
         let i = try newS()
@@ -1426,7 +1458,7 @@ struct KCompiler {
                 let loaded = try operand(r)
                 r = loaded < 0 ? .s(-1 - loaded) : .v(loaded)
             }
-            try charge(r)
+            r = try charge(r)
         }
         var exits: [Int] = []
         var out: Int32 = -1
@@ -1556,20 +1588,20 @@ struct KCompiler {
             throw KFail()
         }
         let body = code
-        let bodyCost = cost + 1
+        let bodyCost = cost + 1 - program[Int(f)].savedSteps
         depth -= 1
         nest -= 1
         memoIndexReg = savedMemoIndexReg
         popScope()
         code = saved
-        cost = savedCost + 2
+        cost = savedCost
         for s in setup { try emit(s) }
         let head = code.count
-        try emit(KI(op: .loopTest, a: 0, b: i, c: n))
+        try emit(KI(op: .loopTest, a: 0, b: i, c: n, e: Int32(bodyCost)))
         var relocated = body
         for e in exits { relocated[e].a = Int32(body.count + 1) }
         try relocate(relocated, by: head + 1)
-        try emit(KI(op: .loopNext, a: Int32(head), b: i, c: Int32(bodyCost)))
+        try emit(KI(op: .loopNext, a: Int32(head), b: i))
         code[head].a = Int32(code.count)
         if op == .map || op == .filter, case let .v(d) = result {
             try emit(KI(op: .listFinish, d: d, a: out))

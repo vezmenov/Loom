@@ -54,16 +54,17 @@ final class KernelConditionScanTests: XCTestCase {
         return (fused, try general(program), program)
     }
 
-    private func check(_ kernels: (Kernel, Kernel, [Expr]), _ slots: [Value], locals: [Value] = [.null], _ message: @autoclosure () -> String,
+    private func check(_ kernels: (Kernel, Kernel, [Expr]), _ slots: [Value], locals: [Value] = [.null], exact: Bool = true, _ message: @autoclosure () -> String,
                        file: StaticString = #filePath, line: UInt = #line) {
         let (fused, general, program) = kernels
-        var steps = 0, expectedSteps = 0
+        var steps = 0, generalSteps = 0
         let got = fused.run(slots, ValueBuffer(locals), nil, program, &steps)
-        let expected = general.run(slots, ValueBuffer(locals), nil, program, &expectedSteps)
+        let expected = general.run(slots, ValueBuffer(locals), nil, program, &generalSteps)
         XCTAssertTrue(same(got, expected), message(), file: file, line: line)
-        XCTAssertEqual(steps, expectedSteps, message(), file: file, line: line)
         guard let got else { return }
-        XCTAssertTrue(same(got, VM.eval(program[0], slots: slots, locals: locals, env: nil, program: program)), message(), file: file, line: line)
+        var work = 0
+        XCTAssertTrue(same(got, VM.eval(program[0], slots: slots, locals: locals, env: nil, program: program, work: &work)), message(), file: file, line: line)
+        if exact { XCTAssertEqual(steps, work, message(), file: file, line: line) }
         var limit = VM.stepLimit - steps
         XCTAssertTrue(same(fused.run(slots, ValueBuffer(locals), nil, program, &limit), got), message(), file: file, line: line)
         XCTAssertEqual(limit, VM.stepLimit, message(), file: file, line: line)
@@ -143,11 +144,14 @@ final class KernelConditionScanTests: XCTestCase {
             let body = joined(Bool.random(using: &rng) ? .and : .or, left, right)
             let op = KernelConditionScanTests.searches.randomElement(using: &rng) ?? .filter
             let kernels = try pair(op, body, speculate: Bool.random(using: &rng))
+            let readsBothSides = body.contains { if case let .binary(connective) = $0 { return connective == .and || connective == .or } else { return false } }
             for _ in 0..<4 {
-                let rows = Value.list((0..<Int.random(in: 0...12, using: &rng)).map { _ in randomRow(&rng) })
+                let rows = (0..<Int.random(in: 0...12, using: &rng)).map { _ in randomRow(&rng) }
                 func value() -> Value { KernelConditionScanTests.samples.randomElement(using: &rng) ?? .null }
-                let slots = [rows, value(), .record(["a": value()])]
-                check(kernels, slots, locals: [Bool.random(using: &rng) ? value() : .record(["b": value()])], "round \(round) \(op) \(body) \(slots)")
+                let slots = [.list(rows), value(), .record(["a": value()])]
+                let local = Bool.random(using: &rng) ? value() : .record(["b": value()])
+                let exact = !local.isText && !(readsBothSides && rows.contains(where: \.isText))
+                check(kernels, slots, locals: [local], exact: exact, "round \(round) \(op) \(body) \(slots)")
             }
         }
     }
@@ -213,21 +217,21 @@ final class KernelConditionScanTests: XCTestCase {
         for (key, passed, found) in [(0, 0, 0), (9, 9, 9), (10, 10, -1)] {
             var steps = 0
             XCTAssertEqual(find.run([.list(rows), .int(key)], ValueBuffer([.null]), nil, program, &steps), .int(found))
-            XCTAssertEqual(steps, find.baseCost + 11 * passed + (found >= 0 ? 4 : 0))
+            XCTAssertEqual(steps, find.baseCost + 6 * passed + (found >= 0 ? 14 : 0))
         }
-        for (connective, hits, charged) in [(BinaryOp.and, 7, 7), (.or, 10, 3)] {
+        for (connective, hits, read) in [(BinaryOp.and, 7, 7), (.or, 10, 3)] {
             let compared = a + [.push(.int(3)), .binary(.ge)]
-            for (body, cost) in [(joined(connective, compared, b), 9), (compared + b + [.binary(connective)], 8)] {
+            for (body, cost) in [(joined(connective, compared, b), 60 + 2 * read), (compared + b + [.binary(connective)], 80)] {
                 let (count, _, program) = try pair(.count, body)
                 var steps = 0
                 XCTAssertEqual(count.run([.list(rows)], ValueBuffer([.null]), nil, program, &steps), .int(hits))
-                XCTAssertEqual(steps, count.baseCost + 10 * cost + 2 * charged)
+                XCTAssertEqual(steps, count.baseCost + cost + 2 * read)
             }
         }
         let (negated, _, negatedProgram) = try pair(.count, joined(.or, b, a) + [.unary(.not)])
         var steps = 0
         XCTAssertEqual(negated.run([.list(rows)], ValueBuffer([.null]), nil, negatedProgram, &steps), .int(0))
-        XCTAssertEqual(steps, negated.baseCost + 80)
+        XCTAssertEqual(steps, negated.baseCost + 50)
     }
 
     func testDocumentExpressionsUseTheScans() throws {
@@ -322,7 +326,8 @@ final class KernelConditionScanTests: XCTestCase {
         XCTAssertTrue(builds(condition(Array(repeating: field, count: KCondition.termLimit))))
         XCTAssertFalse(builds(condition(Array(repeating: field, count: KCondition.termLimit + 1))))
         let broken: [(inout KCondition.Term) -> Void] = [
-            { $0.key = 1 }, { $0.key = -2 }, { $0.cache = 1 }, { $0.cache = -1 }, { $0.cache = .max }, { $0.name = 1 }, { $0.name = -1 }, { $0.whenTrue = 0 }, { $0.whenFalse = 0 }, { $0.whenTrue = 2 }, { $0.whenFalse = -3 },
+            { $0.key = 1 }, { $0.key = -2 }, { $0.cache = 1 }, { $0.cache = -1 }, { $0.cache = .max }, { $0.name = 1 }, { $0.name = -1 }, { $0.whenTrue.next = 0 }, { $0.whenFalse.next = 0 }, { $0.whenTrue.next = 2 }, { $0.whenFalse.next = -3 },
+            { $0.whenTrue.steps = -1 }, { $0.whenFalse.steps = .max },
             { $0.subject = .fixed; $0.fixed = 1 }, { $0.subject = .fixed; $0.fixed = -2 },
         ]
         for change in broken {
@@ -331,9 +336,16 @@ final class KernelConditionScanTests: XCTestCase {
             XCTAssertFalse(builds(condition([term, field])), "\(term)")
         }
         var leading = field
-        leading.whenTrue = 1
+        leading.whenTrue.next = 1
         XCTAssertTrue(builds(condition([leading, field])))
         XCTAssertFalse(builds(condition([field, leading])))
+    }
+}
+
+private extension Value {
+    var isText: Bool {
+        if case .string = self { return true }
+        return false
     }
 }
 

@@ -134,7 +134,7 @@ struct KColumn {
     var data = ContiguousArray<KS>()
 
     @inline(never)
-    static func miss(_ c: inout KColumn, _ list: [Value], _ gen: UInt64, _ k: KS, _ names: [String], _ name: Int32) -> KS? {
+    static func miss(_ c: inout KColumn, _ list: [Value], _ gen: UInt64, _ k: KS, _ names: [String], _ name: Int32, _ steps: inout Int) -> KS? {
         guard k.tag == KS.tInt else { return nil }
         let at = k.i
         if c.gen != gen {
@@ -142,7 +142,8 @@ struct KColumn {
             c.data.removeAll(keepingCapacity: true)
             var valid = true
             for x in list {
-                guard let y = KMath.fieldS(x, &c.cache, names, name) else {
+                if case .string = x { valid = false; break }
+                guard let y = KMath.fieldS(x, &c.cache, names, name, &steps) else {
                     valid = false
                     break
                 }
@@ -156,7 +157,7 @@ struct KColumn {
             }
         }
         guard at >= 0, at < list.count else { return nil }
-        return KMath.fieldS(list[at], &c.cache, names, name)
+        return KMath.fieldS(list[at], &c.cache, names, name, &steps)
     }
 }
 
@@ -455,9 +456,9 @@ final class Kernel {
             case .listLoad: ok = L(i.d) && V(i.b)
             case .listCount: ok = S(i.d) && L(i.b)
             case .rangeInit: ok = S(i.d) && S(i.a) && i.b <= 2 && OL(i.c, i.b)
-            case .loopTest: ok = T(i.a) && S(i.b) && S(i.c)
+            case .loopTest: ok = T(i.a) && S(i.b) && S(i.c) && i.e >= 1
             case .loopNext:
-                ok = i.a >= 0 && Int(i.a) < pc && code[Int(i.a)].op == .loopTest && S(i.b) && i.c >= 1
+                ok = i.a >= 0 && Int(i.a) < pc && code[Int(i.a)].op == .loopTest && S(i.b)
             case .rangeItem: ok = S(i.d) && S(i.a) && S(i.b)
             case .listReserve: ok = L(i.d) && S(i.a)
             case .listAppend: ok = L(i.d) && (i.c != 0 ? V(i.a) : O(i.a))
@@ -467,8 +468,8 @@ final class Kernel {
             case .minmax: ok = V(i.d) && O(i.a) && V(i.b) && O(i.e)
             case .sumV: ok = V(i.d) && O(i.a)
             case .extendV: ok = V(i.d) && O(i.a) && S(i.b)
-            case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && K(i.c) && N(i.e)
-            case .sumSlotFieldV, .sortSlotFieldV: ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e)
+            case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && i.b >= 1 && K(i.c) && N(i.e)
+            case .sumSlotFieldV, .sortSlotFieldV: ok = V(i.d) && i.a >= 0 && i.b >= 1 && K(i.c) && N(i.e)
             case .filterSlotFieldDistanceS:
                 ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e) && OL(i.b, 2) && operands[Int(i.b)] < 0 && operands[Int(i.b) + 1] < 0
             case .scanFieldV, .scanFieldS:
@@ -504,7 +505,7 @@ final class Kernel {
     static func pair(_ x: KI, _ y: KI) -> KI? {
         switch (x.op, y.op) {
         case (.smov, .smov): return KI(op: .smov2, d: x.d, a: x.a, c: y.a, e: y.d)
-        case (.smov, .jmp): return KI(op: .smovJ, d: x.d, a: y.a, b: x.a)
+        case (.smov, .jmp): return KI(op: .smovJ, d: x.d, a: y.a, b: x.a, e: y.e)
         default: break
         }
         guard y.a == x.d || y.b == x.d else { return nil }
@@ -751,6 +752,7 @@ final class Kernel {
                     l[d].append(x)
                 }
             case .jmp:
+                st &+= Int(i.e)
                 pc = Int(i.a)
             case .jmpF:
                 if !s[Int(i.b)].isTruthy { pc = Int(i.a) }
@@ -765,9 +767,9 @@ final class Kernel {
                 var total = KS.int(0)
                 if case let .list(rows) = source {
                     for row in rows {
-                        guard let field = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
+                        guard let field = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e, &st) else { return false }
                         total = KMath.add(total, field)
-                        st &+= 3
+                        st &+= Int(i.b)
                         if st > VM.stepLimit { return false }
                     }
                 } else if case .record = source { return false }
@@ -777,11 +779,11 @@ final class Kernel {
                 var total = Value.int(0)
                 if case let .list(rows) = source {
                     for row in rows {
-                        let field = KMath.field(row, &cache[Int(i.c)], f.names, i.e)
+                        let field = KMath.field(row, &cache[Int(i.c)], f.names, i.e, &st)
                         st += VM.cost(field)
                         if st > VM.stepLimit { return false }
                         total = VM.binary(.add, total, field)
-                        st &+= 3
+                        st &+= Int(i.b)
                         if st > VM.stepLimit { return false }
                     }
                 } else if case .record = source { return false }
@@ -792,11 +794,11 @@ final class Kernel {
                     var keys: [Value] = []
                     keys.reserveCapacity(Swift.min(rows.count, VM.collectionLimit))
                     for row in rows {
-                        let key = KMath.field(row, &cache[Int(i.c)], f.names, i.e)
+                        let key = KMath.field(row, &cache[Int(i.c)], f.names, i.e, &st)
                         st += VM.cost(key)
                         if st > VM.stepLimit { return false }
                         keys.append(key)
-                        st &+= 3
+                        st &+= Int(i.b)
                         if st > VM.stepLimit { return false }
                     }
                     v[d] = VM.sortedItems(rows, by: keys)
@@ -812,7 +814,7 @@ final class Kernel {
                 var matches: [Value] = []
                 if case let .list(rows) = source {
                     for row in rows {
-                        guard let value = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
+                        guard let value = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e, &st) else { return false }
                         if KMath.lt(KMath.abs(KMath.sub(value, center)), limit).isTruthy {
                             matches.append(row)
                         }
@@ -824,18 +826,22 @@ final class Kernel {
             case .loopTest:
                 let k = s[Int(i.b)], n = s[Int(i.c)]
                 guard KS.pair(k, n) == KS.ii else { return false }
-                if k.i >= n.i { pc = Int(i.a) }
+                if k.i >= n.i { pc = Int(i.a) } else { st &+= Int(i.e) }
             case .loopNext:
                 let k = s[Int(i.b)]
                 guard k.tag == KS.tInt else { return false }
                 let next = k.i &+ 1
                 s[Int(i.b)] = .int(next)
-                st &+= Int(i.c)
                 if st > VM.stepLimit { return false }
                 let t = code[Int(i.a)]
                 let n = s[Int(t.c)]
                 guard n.tag == KS.tInt else { return false }
-                pc = next >= n.i ? Int(t.a) : Int(i.a) + 1
+                if next >= n.i {
+                    pc = Int(t.a)
+                } else {
+                    st &+= Int(t.e)
+                    pc = Int(i.a) + 1
+                }
             case .mulAddL:
                 let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
                 s[Int(i.e)] = t
@@ -892,6 +898,7 @@ final class Kernel {
                 pc &+= 1
             case .smovJ:
                 s[d] = s[Int(i.b)]
+                st &+= Int(i.e)
                 pc = Int(i.a)
             case .cltF:
                 let r = KMath.lt(s[Int(i.b)], s[Int(i.c)])
@@ -915,7 +922,7 @@ final class Kernel {
                 if k.tag == KS.tInt, cols[c].gen == g[n], k.i >= 0, k.i < cols[c].data.count {
                     s[d] = cols[c].data[k.i]
                 } else {
-                    guard let x = KColumn.miss(&cols[c], l[n], g[n], k, f.names, i.e) else { return false }
+                    guard let x = KColumn.miss(&cols[c], l[n], g[n], k, f.names, i.e, &st) else { return false }
                     s[d] = x
                 }
             case .rangeItem:
@@ -926,13 +933,13 @@ final class Kernel {
                 let k = s[Int(i.b)]
                 let n = Int(i.a)
                 guard k.tag == KS.tInt, k.i >= 0, k.i < l[n].count,
-                      let x = KMath.fieldS(l[n][k.i], &cache[Int(i.c)], f.names, i.e) else { return false }
+                      let x = KMath.fieldS(l[n][k.i], &cache[Int(i.c)], f.names, i.e, &st) else { return false }
                 s[d] = x
             case .fieldS:
-                guard let x = KMath.fieldS(v[Int(i.a)], &cache[Int(i.c)], f.names, i.e) else { return false }
+                guard let x = KMath.fieldS(v[Int(i.a)], &cache[Int(i.c)], f.names, i.e, &st) else { return false }
                 s[d] = x
             case .fieldV:
-                let x = KMath.field(v[Int(i.a)], &cache[Int(i.c)], f.names, i.e)
+                let x = KMath.field(v[Int(i.a)], &cache[Int(i.c)], f.names, i.e, &st)
                 v[d] = x
             case .listIndexS:
                 let k = s[Int(i.b)]
@@ -959,10 +966,10 @@ final class Kernel {
             case .vclear: v[d] = .null
             case .slotIndexV:
                 let key = i.b >= 0 ? v[Int(i.b)] : s[Int(-1 - i.b)].value
-                v[d] = KLoopStore.element(f.slot(Int(i.a)), key)
+                v[d] = KLoopStore.element(f.slot(Int(i.a)), key, &st)
             case .slotElemFieldS:
                 let key = i.b >= 0 ? v[Int(i.b)] : s[Int(-1 - i.b)].value
-                guard let x = KLoopStore.elementFieldS(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e) else { return false }
+                guard let x = KLoopStore.elementFieldS(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e, &st) else { return false }
                 s[d] = x
             case .astep:
                 guard f.loop != nil else { return false }
@@ -1098,15 +1105,15 @@ final class Kernel {
                 guard let x = KS(f.slot(Int(i.a))) else { return false }
                 s[d] = x
             case .indexKV:
-                let x = KMath.index(v[Int(i.a)], Int(i.c))
+                let x = KMath.index(v[Int(i.a)], Int(i.c), &st)
                 v[d] = x
             case .indexKS:
-                guard let x = KS(KMath.index(v[Int(i.a)], Int(i.c))) else { return false }
+                guard let x = KS(KMath.index(v[Int(i.a)], Int(i.c), &st)) else { return false }
                 s[d] = x
             case .localIndexKV:
-                v[d] = KMath.index(f.local(Int(i.a)), Int(i.c))
+                v[d] = KMath.index(f.local(Int(i.a)), Int(i.c), &st)
             case .localIndexKS:
-                guard let x = KS(KMath.index(f.local(Int(i.a)), Int(i.c))) else { return false }
+                guard let x = KS(KMath.index(f.local(Int(i.a)), Int(i.c), &st)) else { return false }
                 s[d] = x
             case .vconst: v[d] = f.consts[Int(i.a)]
             case .binV:
@@ -1135,14 +1142,14 @@ final class Kernel {
         let d = Int(i.d)
         switch i.op {
         case .localFieldV:
-            v[d] = KMath.field(f.local(Int(i.a)), &cache[Int(i.c)], f.names, i.e)
+            v[d] = KMath.field(f.local(Int(i.a)), &cache[Int(i.c)], f.names, i.e, &st)
         case .localFieldS:
-            guard let x = KMath.fieldS(f.local(Int(i.a)), &cache[Int(i.c)], f.names, i.e) else { return false }
+            guard let x = KMath.fieldS(f.local(Int(i.a)), &cache[Int(i.c)], f.names, i.e, &st) else { return false }
             s[d] = x
         case .slotFieldV:
-            v[d] = KMath.field(f.slot(Int(i.a)), &cache[Int(i.c)], f.names, i.e)
+            v[d] = KMath.field(f.slot(Int(i.a)), &cache[Int(i.c)], f.names, i.e, &st)
         case .slotFieldS:
-            guard let x = KMath.fieldS(f.slot(Int(i.a)), &cache[Int(i.c)], f.names, i.e) else { return false }
+            guard let x = KMath.fieldS(f.slot(Int(i.a)), &cache[Int(i.c)], f.names, i.e, &st) else { return false }
             s[d] = x
         case .elemV:
             let n = Int(i.a)
@@ -1152,7 +1159,7 @@ final class Kernel {
         case .elemFieldV:
             let n = Int(i.a)
             guard let k = s[Int(i.b)].int, k >= 0, k < l[n].count else { return false }
-            let x = KMath.field(l[n][k], &cache[Int(i.c)], f.names, i.e)
+            let x = KMath.field(l[n][k], &cache[Int(i.c)], f.names, i.e, &st)
             v[d] = x
         case .indexV:
             let base = v[Int(i.a)]
@@ -1404,13 +1411,13 @@ final class Kernel {
             v[d] = VM.binary(.add, v[d], x)
         case .slotIndexV:
             let key = KArr.operand(i.b, s, v)
-            v[d] = KLoopStore.element(f.slot(Int(i.a)), key)
+            v[d] = KLoopStore.element(f.slot(Int(i.a)), key, &st)
         case .slotElemFieldV:
             let key = KArr.operand(i.b, s, v)
-            v[d] = KLoopStore.elementField(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e)
+            v[d] = KLoopStore.elementField(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e, &st)
         case .slotElemFieldS:
             let key = KArr.operand(i.b, s, v)
-            guard let x = KLoopStore.elementFieldS(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e) else { return false }
+            guard let x = KLoopStore.elementFieldS(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e, &st) else { return false }
             s[d] = x
         case .listIndexV:
             let k = s[Int(i.b)]
@@ -1499,42 +1506,29 @@ struct KFieldScan {
         case equal, unequal, itemEqual, itemUnequal, truthy, falsy, value
 
         var readsItem: Bool { self == .itemEqual || self == .itemUnequal }
-
-        var comparesKey: Bool { self == .equal || self == .unequal || readsItem }
-
-        var rowCost: Int {
-            switch self {
-            case .equal, .unequal: return 5
-            case .itemEqual, .itemUnequal, .falsy: return 4
-            case .truthy, .value: return 3
-            }
-        }
     }
 
     static let operations: Set<EachOp> = [.find, .findIndex, .any, .all, .count, .filter]
 
     let op: EachOp
     let test: Test
-    let readsKeyField: Bool
+    let rowCost: Int
     let cache: Int32
 
-    init(op: EachOp, test: Test, readsKeyField: Bool = false, cache: Int32) {
+    init(op: EachOp, test: Test, rowCost: Int, cache: Int32) {
         self.op = op
         self.test = test
-        self.readsKeyField = readsKeyField
+        self.rowCost = rowCost
         self.cache = cache
     }
 
     init?(_ packed: Int32) {
-        guard packed >= 0, let op = EachOp(rawValue: UInt8(packed & 15)), let test = Test(rawValue: UInt8(packed >> 4 & 7)) else { return nil }
-        let readsKeyField = packed & 128 != 0
-        guard test == .value ? op == .map : KFieldScan.operations.contains(op), test.comparesKey || !readsKeyField else { return nil }
-        self.init(op: op, test: test, readsKeyField: readsKeyField, cache: packed >> 8)
+        guard packed >= 0, let op = EachOp(rawValue: UInt8(packed & 15)), let test = Test(rawValue: UInt8(packed >> 4 & 7)), packed >> 7 & 15 != 0,
+              test == .value ? op == .map : KFieldScan.operations.contains(op) else { return nil }
+        self.init(op: op, test: test, rowCost: Int(packed >> 7 & 15), cache: packed >> 11)
     }
 
-    var packed: Int32 { cache << 8 | (readsKeyField ? 128 : 0) | Int32(test.rawValue) << 4 | Int32(op.rawValue) }
-
-    var rowCost: Int { test.rowCost + (readsKeyField ? 1 : 0) }
+    var packed: Int32 { cache << 11 | Int32(rowCost) << 7 | Int32(test.rawValue) << 4 | Int32(op.rawValue) }
 
     var returnsValue: Bool { op == .find || op == .filter || op == .map }
 
@@ -1649,7 +1643,10 @@ struct KFieldScan {
         var kept: [Value] = []
         var at = 0
         while at < rows.count {
-            if matches(at, &steps) {
+            steps += rowCost
+            let hit = matches(at, &steps)
+            if steps > VM.stepLimit { return nil }
+            if hit {
                 switch op {
                 case .find: return rows[at]
                 case .findIndex: return .int(at)
@@ -1660,8 +1657,6 @@ struct KFieldScan {
             } else if op == .all {
                 return .bool(false)
             }
-            steps += rowCost
-            if steps > VM.stepLimit { return nil }
             at += 1
         }
         switch op {
@@ -1682,7 +1677,7 @@ struct KFieldScan {
         made.reserveCapacity(rows.count)
         var at = 0
         while at < rows.count {
-            let field = KMath.field(rows[at], &cache, names, name)
+            let field = KMath.field(rows[at], &cache, names, name, &steps)
             steps += VM.cost(field) + rowCost
             if steps > VM.stepLimit { return nil }
             made.append(field)
@@ -1693,7 +1688,7 @@ struct KFieldScan {
 
     @inline(never)
     private static func isTrue(_ rows: [Value], _ at: Int, charged: Bool, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Bool {
-        let field = KMath.field(rows[at], &cache, names, name)
+        let field = KMath.field(rows[at], &cache, names, name, &steps)
         if charged { steps += VM.cost(field) }
         return field.isTruthy
     }
@@ -1769,7 +1764,7 @@ struct KFieldScan {
 
     @inline(never)
     private static func equal(_ rows: [Value], _ at: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Bool {
-        let field = KMath.field(rows[at], &cache, names, name)
+        let field = KMath.field(rows[at], &cache, names, name, &steps)
         steps += VM.binaryCost(.eq, field, key)
         return VM.equal(field, key)
     }
@@ -1783,7 +1778,7 @@ enum KMath {
     }
 
     @inline(__always)
-    static func field(_ x: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32) -> Value {
+    static func field(_ x: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32, _ steps: inout Int) -> Value {
         if case let .record(r) = x {
             let c = cache
             if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
@@ -1791,11 +1786,11 @@ enum KMath {
                 return i < r.values.count ? r.values[i] : .null
             }
         }
-        return fieldMiss(x, &cache, names, n)
+        return fieldMiss(x, &cache, names, n, &steps)
     }
 
     @inline(__always)
-    static func fieldS(_ x: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32) -> KS? {
+    static func fieldS(_ x: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32, _ steps: inout Int) -> KS? {
         if case let .record(r) = x {
             let c = cache
             if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
@@ -1810,7 +1805,7 @@ enum KMath {
                 }
             }
         }
-        return KS(fieldMiss(x, &cache, names, n))
+        return KS(fieldMiss(x, &cache, names, n, &steps))
     }
 
     @inline(__always)
@@ -1825,7 +1820,7 @@ enum KMath {
     }
 
     @inline(never)
-    static func fieldMiss(_ base: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32) -> Value {
+    static func fieldMiss(_ base: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32, _ steps: inout Int) -> Value {
         guard n >= 0, Int(n) < names.count else { return .null }
         let name = names[Int(n)]
         if case let .record(r) = base {
@@ -1840,12 +1835,14 @@ enum KMath {
             }
             return r.values[i]
         }
+        if case let .string(s) = base { steps += s.utf8.count >> 5 }
         return VM.field(base, name)
     }
 
     @inline(__always)
-    static func index(_ x: Value, _ k: Int) -> Value {
+    static func index(_ x: Value, _ k: Int, _ steps: inout Int) -> Value {
         if case let .list(l) = x { return k >= 0 && k < l.count ? l[k] : .null }
+        if case let .string(s) = x { steps += s.utf8.count >> 5 }
         return VM.subscriptValue(x, .int(k))
     }
 

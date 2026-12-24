@@ -140,28 +140,31 @@ final class KLoop {
 
 enum KLoopStore {
     @inline(never)
-    static func element(_ base: Value, _ key: Value) -> Value {
+    static func element(_ base: Value, _ key: Value, _ steps: inout Int) -> Value {
         if case let .list(l) = base, case let .int(k) = key { return k >= 0 && k < l.count ? l[k] : .null }
+        if case let .string(s) = base { steps += s.utf8.count >> 5 }
         return VM.subscriptValue(base, key)
     }
 
     @inline(never)
-    static func elementField(_ base: Value, _ key: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32) -> Value {
+    static func elementField(_ base: Value, _ key: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32, _ steps: inout Int) -> Value {
         if case let .list(l) = base, case let .int(k) = key {
             guard k >= 0, k < l.count else { return .null }
-            return KMath.field(l[k], &cache, names, n)
+            return KMath.field(l[k], &cache, names, n, &steps)
         }
         guard n >= 0, Int(n) < names.count else { return .null }
-        return VM.field(VM.subscriptValue(base, key), names[Int(n)])
+        let item = element(base, key, &steps)
+        if case let .string(s) = item { steps += s.utf8.count >> 5 }
+        return VM.field(item, names[Int(n)])
     }
 
     @inline(never)
-    static func elementFieldS(_ base: Value, _ key: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32) -> KS? {
+    static func elementFieldS(_ base: Value, _ key: Value, _ cache: inout UInt64, _ names: [String], _ n: Int32, _ steps: inout Int) -> KS? {
         if case let .list(l) = base, case let .int(k) = key {
             guard k >= 0, k < l.count else { return .null }
-            return KMath.fieldS(l[k], &cache, names, n)
+            return KMath.fieldS(l[k], &cache, names, n, &steps)
         }
-        return KS(elementField(base, key, &cache, names, n))
+        return KS(elementField(base, key, &cache, names, n, &steps))
     }
 
     @inline(__always)
@@ -638,7 +641,8 @@ extension KCompiler {
                 try flushSteps()
                 code[join].a = Int32(code.count)
                 assigned = assigned.intersection(assignedT)
-                cost = costBefore + 1 + Swift.max(costT, cost)
+                code[join].e = try stepChange(costT - cost)
+                cost += costBefore + 1
                 total += Swift.max(stepsT, stepsO)
             default:
                 throw KFail()

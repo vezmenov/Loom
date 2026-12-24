@@ -651,6 +651,21 @@ public struct Expr: Hashable {
         return o
     }
 
+    var savedSteps: Int { fast == .none ? 0 : code.count - 1 }
+
+    var savedCallSteps: Int {
+        if case .frame? = code.first { return 1 }
+        return savedSteps
+    }
+
+    var rowSteps: Int {
+        guard fast == .none else { return 2 }
+        return code.reduce(1) { steps, instruction in
+            if case .localField = instruction { return steps + 2 }
+            return steps + 1
+        }
+    }
+
     static func fastPath(_ code: [Instr]) -> FastPath {
         guard code.count <= 5 else { return .none }
         var i = 0

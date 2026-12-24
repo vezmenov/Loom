@@ -322,7 +322,7 @@ final class KernelTests: XCTestCase {
     }
 
     func testKernelChargesLoopResultsLikeTheInterpreter() throws {
-        let doc = try LoomCompiler.compile("""
+        try checkKernelSteps([10, 100, 300, 420, 440, 460, 520, 600, 1500, 3000, 6000, 9000, 12_000], """
         state out = 0
         state rows = map(range(600), i => ["tags": range(200), "name": "a name that is longer than thirty-two bytes"])
         func with(list, x) = list + [x]
@@ -336,18 +336,80 @@ final class KernelTests: XCTestCase {
         on r8(n) { out = count(minBy(slice(rows, 0, n), r => r.tags)) }
         VStack { Text("steps") }
         """)
+    }
+
+    func testKernelChargesFunctionResultsLikeTheInterpreter() throws {
+        try checkKernelSteps([100, 440, 480, 520, 1500, 3000, 6000, 100_000], """
+        state out = 0
+        state packs = map(range(600), i => ["id": i, "stickers": range(200), "cover": ["frames": range(200)]])
+        func known(i) = any(packs, p => p.id == i)
+        func stickers(i) = first(packs, p => p.id == i).stickers
+        func frames(i) = first(packs, p => p.id == i).cover.frames
+        func numbers(n) = range(known(0) ? n : 0)
+        on r1(n) { out = sum(range(n), i => count(stickers(0))) }
+        on r2(n) { out = sum(range(n), i => count(frames(0))) }
+        on r3(n) { out = sum(range(n), i => count(numbers(200))) }
+        on r4(n) { out = count(numbers(n)) }
+        VStack { Text("steps") }
+        """)
+    }
+
+    func testKernelChargesRowsLikeTheInterpreter() throws {
+        try checkKernelSteps([0, 1, 2, 7, 300, 599, 600], """
+        state out = 0
+        state zero = 0
+        state rows = map(range(600), i => ["id": i, "name": "row \\(i)", "on": i % 3 == 0, "tags": range(i % 5)])
+        state packs = map(range(20), i => ["id": i, "rows": map(range(i), j => ["id": j])])
+        state texts = ["", "word", join(map(range(200), i => "word"), " ")]
+        state notes = map(range(60), i => ["id": i, "text": join(map(range(i), j => "word"), " ")])
+        func named(r) = r.on ? r.name : ""
+        func scaled(x) = x * 3
+        func doubled(x) {
+            let a = x * 2
+            let b = a + x
+            return b > 90 ? a : b
+        }
+        on r1(n) { out = first(rows, r => r.id == n) }
+        on r2(n) { out = any(rows, r => r.id + 1 - 1 == n && count(r.name) > 0) }
+        on r3(n) { out = all(rows, r => r.id != n) }
+        on r4(n) { out = sum(range(n), i => any(rows, r => r.id == i) ? 1 : 0) }
+        on r5(n) { out = sum(rows, r => r.id) + sum(rows, r => r.id * 2) + sum(range(n), i => scaled(i)) }
+        on r6(n) { out = count(filter(rows, r => r.on)) + count(rows, r => r.id < n) }
+        on r7(n) { out = map(slice(rows, 0, n), r => scaled(r.id)) }
+        on r8(n) { out = count(sortBy(rows, r => r.name)) + count(sortBy(rows, r => 0 - r.id)) }
+        on r9(n) { out = count(filter(packs, p => any(p.rows, r => r.id == n))) }
+        on r10(n) { out = sum(range(n), i => texts[i % 3].count) + sum(notes, r => r.text.count) }
+        on r11(n) { out = count(range(n), i => texts[i % 3][0] == "w") + count(notes, r => r.text[1] == "o") }
+        on r12(n) { out = sum(texts, t => t.count) + count(texts, t => t[0] == "w") }
+        on r13(n) { out = map(rows, r => r.on ? count(r.name) : 0) }
+        on r14(n) { out = map(rows, r => r.on ? 0 : count(r.name) + count(r.tags)) }
+        on r15(n) { out = count(filter(rows, r => r.id < n || count(r.name) > 5 && count(r.tags) > r.id % 3)) }
+        on r16(n) { out = sum(rows, r => (r.on ? r.missing : r.id) ?? count(r.name)) }
+        on r17(n) { out = count(rows, r => named(r) == "" ? r.id < n : any(r.tags, t => t == 2 || t == r.id)) }
+        on r18(n) { out = sum(range(n), i => doubled(i)) + sum(rows, r => doubled(r.id) + scaled(doubled(r.id))) + doubled(n) }
+        VStack { Text("steps") }
+        """)
+    }
+
+    private func checkKernelSteps(_ sizes: [Int], _ source: String) throws {
+        let doc = try LoomCompiler.compile(source)
         let rt = LoomRuntime(document: doc, trust: .app)
         _ = rt.flush()
         var compared = 0
-        for index in doc.exprs.indices where doc.exprs[index].calls && doc.exprs[index].lowestLocal == 0 {
+        for index in doc.exprs.indices where doc.exprs[index].calls && [0, Int.max].contains(doc.exprs[index].lowestLocal) {
             for speculate in [true, false] {
                 guard let kernel = Kernel.build(index, doc.exprs, speculate: speculate) else { continue }
-                for n in [10, 100, 300, 420, 440, 460, 520, 600, 1500, 3000, 6000, 9000, 12_000] {
-                    let expected = VM.eval(doc.exprs[index], slots: rt.slots, locals: [.int(n)], env: nil, program: doc.exprs)
-                    var steps = 0
-                    guard let result = kernel.run(rt.slots, ValueBuffer([.int(n)]), nil, doc.exprs, &steps) else { continue }
+                for n in sizes {
+                    var steps = 0, expectedSteps = 0
+                    let expected = VM.eval(doc.exprs[index], slots: rt.slots, locals: [.int(n)], env: nil, program: doc.exprs, work: &expectedSteps)
+                    guard let result = kernel.run(rt.slots, ValueBuffer([.int(n)]), nil, doc.exprs, &steps) else {
+                        if speculate { continue }
+                        XCTAssertGreaterThan(expectedSteps, VM.stepLimit, "expr \(index) n \(n)")
+                        continue
+                    }
                     compared += 1
                     XCTAssertEqual(result, expected, "expr \(index) n \(n)")
+                    XCTAssertEqual(steps, expectedSteps, "expr \(index) n \(n)")
                 }
             }
         }
@@ -355,17 +417,80 @@ final class KernelTests: XCTestCase {
     }
 
     func testAccumulatedListStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
-        let doc = try LoomCompiler.compile("""
+        try checkStepLimit(keeping: .list([.int(0)]), """
         state n = 0
         state out = 0
         on collect(n) { out = reduce(range(n), [], (list, i) => list + [i]) }
         VStack { Text("steps") }
         """)
-        let rt = LoomRuntime(document: doc, trust: .user)
+    }
+
+    func testListFromAFunctionStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
+        try checkStepLimit(keeping: .int(200), """
+        state packs = map(range(3), i => ["id": i, "stickers": range(200)])
+        state out = 0
+        func stickers(id) = first(packs, p => p.id == id).stickers
+        on collect(n) { out = sum(range(n), i => count(stickers(i % 3))) }
+        VStack { Text("steps") }
+        """)
+    }
+
+    func testActionsUnderTheirLimitStayUnderItWhenTheExpressionGetsHot() throws {
+        let actions = [
+            (600, """
+            state rows = map(range(600), i => ["id": i])
+            state out = 0
+            on run(n) { var t = 0; for i in range(n) { t = t + count(rows, r => r.id == i) }; out = t }
+            VStack { Text("steps") }
+            """, 600),
+            (38, """
+            state small = map(range(12), i => ["id": i, "tags": range(40)])
+            state out = 0
+            func tags(id) = first(small, p => p.id == id).tags
+            on run(n) { var t = 0; for i in range(n) { t = t + sum(range(400), i => count(tags(i % 12))) }; out = t }
+            VStack { Text("steps") }
+            """, 38 * 400 * 40),
+            (114, """
+            state packs = map(range(3), i => ["id": i])
+            state out = 0
+            func numbers(n) = range(any(packs, p => p.id == 0) ? n : 0)
+            on run(n) { var t = 0; for i in range(n) { t = t + count(numbers(8000)) }; out = t }
+            VStack { Text("steps") }
+            """, 114 * 8000),
+            (120, """
+            state rows = map(range(600), i => ["id": i, "name": "row"])
+            state out = 0
+            on run(n) { var t = 0; for i in range(n) { t = t + (any(rows, r => r.id + 1 - 1 == 0 - 5 && count(r.name) > 0) ? 1 : 2) }; out = t }
+            VStack { Text("steps") }
+            """, 240),
+            (1200, """
+            state small = map(range(100), i => ["id": i])
+            state out = 0
+            func number(r) { let q = r; return q.id }
+            on run(n) { var t = 0; for i in range(n) { t = t + sum(small, r => number(r)) }; out = t }
+            VStack { Text("steps") }
+            """, 1200 * 4950),
+        ]
+        for (n, source, expected) in actions {
+            let rt = LoomRuntime(document: try LoomCompiler.compile(source), trust: .user)
+            _ = rt.flush()
+            for turn in 0..<20 {
+                Thread.sleep(forTimeInterval: 0.005)
+                rt.handle("run", [.int(0)])
+                rt.handle("run", [.int(n)])
+                XCTAssertNil(rt.lastActionError, "turn \(turn)")
+                XCTAssertEqual(rt.value(of: "out"), .int(expected), "turn \(turn)")
+            }
+            XCTAssertGreaterThan(rt.compiledKernelCount, 0)
+        }
+    }
+
+    private func checkStepLimit(keeping kept: Value, _ source: String) throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile(source), trust: .user)
         _ = rt.flush()
         func overTheLimit(_ step: String) {
             rt.handle("collect", [.int(600)])
-            XCTAssertEqual(rt.value(of: "out"), .list([.int(0)]), step)
+            XCTAssertEqual(rt.value(of: "out"), kept, step)
             XCTAssertEqual(rt.lastActionError, "expression instruction limit", step)
         }
         rt.handle("collect", [.int(1)])
