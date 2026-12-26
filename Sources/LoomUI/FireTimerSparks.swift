@@ -5,25 +5,17 @@ import LoomCore
 
 final class FireTimerSparks {
     struct Particle {
-        var position: CGPoint
-        let velocity: CGVector
-        let birth: CFTimeInterval
-        let lifetime: CFTimeInterval
+        fileprivate let spark: LoomFireTimerSpark
+        var position: CGPoint { CGPoint(x: spark.position.x, y: spark.position.y) }
+        var velocity: CGVector { CGVector(dx: spark.velocity.x, dy: spark.velocity.y) }
+        var birth: CFTimeInterval { spark.birth }
+        var lifetime: CFTimeInterval { spark.lifetime }
 
-        init(_ spark: LoomFireTimerSpark) {
-            position = CGPoint(x: spark.position.x, y: spark.position.y)
-            velocity = CGVector(dx: spark.velocity.x, dy: spark.velocity.y)
-            birth = spark.birth
-            lifetime = spark.lifetime
-        }
-
-        func opacity(at time: CFTimeInterval) -> CGFloat {
-            LoomFireTimerSparksPlan.opacity(at: time, birth: birth, lifetime: lifetime)
-        }
+        func opacity(at time: CFTimeInterval) -> CGFloat { spark.opacity(at: time) }
     }
 
     private var simulation = LoomFireTimerSparksSimulation()
-    var particles: [Particle] { simulation.particles.map(Particle.init) }
+    var particles: [Particle] { simulation.particles.map { Particle(spark: $0) } }
     private var atStartupClamp = false
 
     func advance(time: CFTimeInterval, head: CGPoint, angle: CGFloat, random: (UInt32) -> UInt32 = arc4random_uniform, speedRandom: () -> UInt32 = arc4random) {
@@ -44,7 +36,7 @@ final class FireTimerSparks {
         let radius = diameter / 2
         for particle in particles {
             context.setAlpha(particle.opacity(at: time))
-            context.fillEllipse(in: CGRect(x: LoomFireTimerSparksPlan.particleOrigin(position: particle.position.x, radius: radius), y: LoomFireTimerSparksPlan.particleOrigin(position: particle.position.y, radius: radius), width: diameter, height: diameter))
+            context.fillEllipse(in: CGRect(x: particle.position.x - radius, y: particle.position.y - radius, width: diameter, height: diameter))
         }
         return context
     }
