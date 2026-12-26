@@ -132,6 +132,43 @@ fn a_locked_mouse_reports_its_way_in_pixels_until_it_is_let_go() {
 }
 
 #[test]
+fn a_hidden_mouse_stays_hidden_until_it_is_shown() {
+    let desktop = Desktop::start(Kind::HasNoProtocols);
+    for _ in 0..2 {
+        assert!(!is_concealed() && !starts_hiding() && !desktop.hides());
+        super::show(false);
+        assert!(is_concealed() && !is_held());
+        assert!(starts_hiding() && !starts_hiding());
+        assert!(desktop.hides());
+        super::show(true);
+    }
+    assert!(!is_concealed() && !desktop.hides());
+}
+
+#[test]
+fn a_hidden_mouse_that_comes_back_into_the_window_stays_hidden() {
+    let desktop = Desktop::start(Kind::HasNoProtocols);
+    super::show(false);
+    let asked: Vec<Request> = desktop.requests.try_iter().collect();
+    let pointer = asked.iter().rfind(|request| request.0 != 1 && request.1 == wl_seat::REQ_GET_POINTER_OPCODE && request.2.len() == 1).unwrap().2[0];
+    let surface = DESK.with_borrow(|desk| desk.as_ref().unwrap().surface.as_ref().unwrap().id().protocol_id());
+    let hides_again = |serial: u32| {
+        emit(&desktop.socket, pointer, wl_pointer::EVT_LEAVE_OPCODE, &[serial, surface]);
+        emit(&desktop.socket, pointer, wl_pointer::EVT_ENTER_OPCODE, &[serial + 1, surface, 0, 0]);
+        assert!(desktop.answers());
+        stay_hidden();
+        stay_hidden();
+        assert!(desktop.answers());
+        desktop.requests.try_iter().filter(|request| request.2 == [serial + 1, 0, 0, 0]).count()
+    };
+    assert_eq!(hides_again(42), 0);
+    assert!(starts_hiding());
+    assert_eq!([hides_again(44), hides_again(46)], [1, 1]);
+    super::show(true);
+    assert_eq!(hides_again(48), 0);
+}
+
+#[test]
 fn a_lock_that_the_desktop_ends_brings_the_last_way() {
     let mut desktop = Desktop::start(Kind::Locks);
     desktop.lock();

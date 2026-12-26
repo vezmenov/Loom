@@ -50,7 +50,8 @@ public final class LinuxPlatform: HostServices {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
-        cursor = HostCursor(over: base.cursor)
+        let feedback = sounds.map { LinuxFeedback(cursorHost: $0, soundHost: $0) }
+        cursor = HostCursor(over: feedback ?? base.cursor)
         pasteboard = clipboard.map { DesktopPasteboard(bus: $0, encodePNG: HostClipboardBus.png, schedule: HostMainQueue.async) } ?? base.pasteboard
         workspace = portal.map { [base] in
             let events = session.map { DesktopSessionEvents(bus: $0, deliver: HostMainQueue.async) }
@@ -75,7 +76,7 @@ public final class LinuxPlatform: HostServices {
         accessibility = appearance == nil && assistive == nil ? base.accessibility
             : LinuxAccessibility(source: PortalAccessibilitySource(appearance: appearance, contrast: portal as? PortalContrastBus, assistive: assistive),
                                  deliver: { Thread.isMainThread ? $0() : HostMainQueue.async($0) })
-        self.sounds = sounds.map { LinuxFeedback(cursorHost: $0, soundHost: $0) } ?? base.sounds
+        self.sounds = feedback ?? base.sounds
         self.secrets = secrets.map { SecretServiceSecrets(bus: $0) } ?? base.secrets
         host = HostApplication(base: base.application, status: status, appearance: appearance, control: control)
         linux = LinuxApplication(host: host, launcher: launcher, displayAwake: portal.map { PortalDisplayAwake(bus: $0) })

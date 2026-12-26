@@ -1,4 +1,5 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
+import CLoomHost
 import Foundation
 import LoomAudioPayload
 import PlatformServices
@@ -131,13 +132,13 @@ final class SoundTests: XCTestCase {
     func testOnlySoundsThatAreNotDecodedHereGoToWindows() throws {
         try XCTSkipUnless(HostSounds().isAudible(.playback), "needs an audio device")
         for (file, here) in [(wave(seconds: 5), true), (wave(seconds: 11), false)] {
-            let sound = HostSound(file)
+            let sound = HostSounds.sound(file)
             sound.volume = 0
             XCTAssertTrue(sound.play())
             Thread.sleep(forTimeInterval: 0.5)
-            XCTAssertEqual(sound.isDecodedHere, here)
+            XCTAssertEqual(loom_sound_holds(sound.id), here)
             XCTAssertTrue(sound.stop())
-            XCTAssertFalse(sound.isDecodedHere)
+            XCTAssertFalse(loom_sound_holds(sound.id))
         }
     }
 

@@ -920,12 +920,8 @@ fn clip_run_end(items: &[Item], start: usize) -> usize {
 }
 
 impl Scene {
-    fn show_cursor(&self, window: &mut Window) {
-        window.set_window_cursor_style(pointer::style(self.cursor));
-    }
-
     pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
-        self.show_cursor(window);
+        pointer::paint(self.cursor, window, cx);
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));

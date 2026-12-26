@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import LoomAudioPayload
 import PlatformLinux
 import PlatformServices
@@ -32,7 +33,7 @@ final class HostSounds: LinuxSoundHost {
 
     /// Plays the file again `repeats` more times, as often as the Mac and Windows do; a negative number goes on until the sound is stopped.
     func makeRepeatingSound(fileURL: URL, repeats: Int) -> LinuxSoundPlayback? {
-        Self.read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
+        Self.read(fileURL).flatMap { $0.isEmpty ? nil : Self.sound($0, repeats: Int32(clamping: repeats)) }
     }
 
     static func read(_ fileURL: URL) -> Data? {
@@ -41,7 +42,16 @@ final class HostSounds: LinuxSoundHost {
         return try? Data(contentsOf: fileURL)
     }
 
-    func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
+    func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : Self.sound(data) }
+
+    private static func sound(_ data: Data, repeats: Int32 = 0) -> HostSound {
+        HostSound { id in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let bytes = plainWave(data) ?? [UInt8](data)
+                loom_start_bytes(id, bytes, bytes.count, repeats)
+            }
+        }
+    }
 
     static func plainWave(_ data: Data) -> [UInt8]? {
         guard LoomAudioContainer.sniff(data) != .wav else { return nil }
@@ -88,37 +98,5 @@ final class HostSounds: LinuxSoundHost {
 
 extension HostSounds: LinuxCursorHost {
     func applyCursor(_ cursor: LinuxCursorName) {}
-    func setCursorVisible(_ visible: Bool) {}
-}
-
-private final class HostSound: LinuxSoundPlayback {
-    private let data: Data
-    private let repeats: Int32
-    private var id: UInt32 = 0
-    var volume: Float = 1 {
-        didSet { loom_sound_volume(id, volume) }
-    }
-
-    init(_ data: Data, repeats: Int32 = 0) {
-        self.data = data
-        self.repeats = repeats
-    }
-
-    func play() -> Bool {
-        stop()
-        id = loom_sound_open(volume)
-        guard id != 0 else { return false }
-        DispatchQueue.global(qos: .userInitiated).async { [data, id, repeats] in
-            let bytes = HostSounds.plainWave(data) ?? [UInt8](data)
-            loom_start_bytes(id, bytes, bytes.count, repeats)
-        }
-        return true
-    }
-
-    @discardableResult
-    func stop() -> Bool {
-        defer { id = 0 }
-        loom_sound_stop(id)
-        return id != 0
-    }
+    func setCursorVisible(_ visible: Bool) { loom_cursor_visible(visible) }
 }
