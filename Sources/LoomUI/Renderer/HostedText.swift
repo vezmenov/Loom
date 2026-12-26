@@ -83,6 +83,8 @@ public struct HostedText {
     let actions: [Action]
     let spoilers: [CGRect]
     let spoilerInk: Ink?
+    let hidden: LoomHiddenText?
+    let open: (() -> HostedText)?
     let reveal: (() -> Void)?
     let emoji: [InlineEmoji.Item]
     let emojiInk: Ink?
@@ -99,10 +101,10 @@ public struct HostedText {
                                                    height: e.frame.height - s.padding.top - s.padding.bottom))
     }
 
-    func marks(at point: CGPoint, slop: CGFloat) -> [Mark] {
+    func marks(at point: CGPoint, slop: CGFloat, shown: Double) -> [Mark] {
         func holds(_ rect: CGRect) -> Bool { rect.insetBy(dx: 0, dy: -slop).contains(point) }
         return links.filter { $0.frames.contains(where: holds) }.map { Mark(start: $0.range.lowerBound, end: $0.range.upperBound, link: $0.target) }
-            + (spoilers.contains(where: holds) ? [Mark(start: 0, end: 0, spoiler: true, shown: 0)] : [])
+            + (spoilers.contains(where: holds) ? [Mark(start: 0, end: 0, spoiler: true, shown: shown)] : [])
     }
 }
 
@@ -121,14 +123,20 @@ extension HostedText {
 }
 
 extension Painter {
-    func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
+    func draw(_ text: HostedText, shown: Double, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
+        func paint(_ text: HostedText, _ c: Canvas) { draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible)) }
+        guard shown > 0, let open = text.open?() else { return paint(text, c) }
+        guard shown < 1 else { return paint(open, c) }
+        cross(.fade, shown, by: text.size, on: c, from: { paint(text, $0) }, to: { paint(open, $0) })
+        again(1.0 / 60)
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
-        if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { (text.generation, $0()) } }
-        guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
+        let isOpen = text.open == nil
+        if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { _ in (text.generation, [:]) } }
+        if look.tiles?.draw[isOpen] == nil { look.tiles?.draw[isOpen] = text.tiles?() }
+        guard let draw = look.tiles?.draw[isOpen], let back = c.t.inverse else { return nil }
         var place = origin
         if c.t.isStraight {
             let corner = c.t.apply(origin)
@@ -138,10 +146,10 @@ extension Painter {
         return tiles?.map { ($0.picture, $0.frame.offsetBy(dx: place.x, dy: place.y)) }
     }
 
-    func drawEmoji(of text: HostedText.Placed, _ e: Element, _ c: Canvas) {
-        let items = text.hosted.emoji
-        for (item, picture) in zip(items, emoji(items, of: e, at: text.origin, tint: text.hosted.emojiInk)) where !item.spoiler {
-            draw(picture, named: item.id, of: e, c, item.rect.offsetBy(dx: text.origin.x, dy: text.origin.y))
+    func drawEmoji(of text: HostedText.Placed, shown: Double, _ e: Element, _ c: Canvas) {
+        let items = text.hosted.emoji.map { (rect: $0.rect, id: $0.id, spoiler: $0.spoiler && shown == 0) }
+        for (item, picture) in zip(text.hosted.emoji, emoji(items, of: e, at: text.origin, tint: text.hosted.emojiInk)) where !item.spoiler || shown > 0 {
+            draw(picture, named: item.id, of: e, item.spoiler ? c.moved(0, 0, opacity: shown) : c, item.rect.offsetBy(dx: text.origin.x, dy: text.origin.y))
         }
     }
 
@@ -232,6 +240,8 @@ extension HostedText {
         }
         spoilers = layout.spoilers.map(\.rect)
         spoilerInk = layout.spoilerColor.flatMap(Ink.init)
+        hidden = layout.spoilers.isEmpty ? nil : LoomHiddenText(layout.string, spoilers: layout.spoilers.map(\.range), emojis: layout.emojis.map { (range: $0.range, id: $0.id) })
+        open = layout.spoilers.isEmpty ? nil : { [opened = HostedText(layout.withSpoilers([], color: nil), generation: generation, palette: palette)] in opened }
         reveal = layout.onSpoilerReveal
         emoji = layout.emojiRects
         emojiInk = layout.inlineMediaTint.flatMap(Ink.init)

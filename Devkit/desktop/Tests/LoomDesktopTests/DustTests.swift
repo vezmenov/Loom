@@ -2,6 +2,7 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
+import LoomUI
 import XCTest
 
 final class DustTests: XCTestCase {
@@ -20,7 +21,7 @@ final class DustTests: XCTestCase {
         \(state)
         ZStack {
         VStack {
-            \(text).font(size: 40).frame(width: 300, height: 100).textAlign(.center)
+            \(text).font(size: 40).frame(width: 300, height: 100).textAlign(.center).id("text")
                 .onTextAction { emit("action", phase, id) }.onLink { emit("link", url) }
         }\(parent)
         \(above)
@@ -67,6 +68,32 @@ final class DustTests: XCTestCase {
         screen.click(middle)
         screen.click(CGPoint(x: 50, y: 50))
         XCTAssertEqual(events, ["action reveal spoiler", "card", "card"])
+    }
+
+    func testAClickOpensEveryHiddenPartOfATextOfTheHost() throws {
+        hold(LoomTextShapers.current, LoomEstimatedTextShaper()) { LoomTextShapers.current = $0 }
+        var events: [String] = [], made: UInt64 = 0
+        let screen = try open("Text { Span(\"text\").link(\"terms\") }") { events.append($0) }, text = try XCTUnwrap(screen.element(withId: "text"))
+        let link = CGPoint(x: 20, y: 20), beside = CGPoint(x: 250, y: 20)
+        func show(_ string: String, at time: Double) throws -> [Double] {
+            let label = LoomCoreTextBackend.Label(string, font: .systemFont(ofSize: 40), color: .black)
+            let line = try XCTUnwrap(label.layout(width: 1000)), word = NSRange(location: 0, length: 3)
+            let covers = [(range: word, rect: CGRect(x: 0, y: 0, width: 100, height: 100)), (range: NSRange(location: 4, length: 3), rect: CGRect(x: 200, y: 0, width: 100, height: 100))]
+            let layout = try XCTUnwrap(label.hostLayout(lines: line.lines, origins: line.origins, size: size, lineHeight: line.lineHeight, paletteIdentity: 0, spoilers: covers, onSpoilerReveal: { events.append("opened") }))
+            made += 1
+            let hosted = HostedText(layout.withLinks([(word, "hidden")], paletteIdentity: 0).withFixedColors(), generation: made, palette: screen.painter.palette)
+            screen.type.hostedText = { _ in hosted }
+            screen.frame(size, scale: 1, time: time)
+            return screen.type.marks(text, at: beside).map(\.shown)
+        }
+        XCTAssertEqual(try show("one two", at: 0), [0])
+        screen.click(link)
+        XCTAssertEqual(try show("one two", at: Spoilers.duration / 2), [0.5])
+        XCTAssertEqual(try show("one two", at: 1), [1])
+        screen.click(link)
+        XCTAssertEqual(events, ["opened", "action reveal spoiler", "link hidden"])
+        XCTAssertEqual(try show("one six", at: 2), [0])
+        XCTAssertEqual(try show("one two", at: 3), [0])
     }
 
     func testReleasingOverASpoilerDoesNotOpenTheLinkAboveIt() throws {
@@ -119,18 +146,14 @@ final class DustTests: XCTestCase {
     func testReplacingTextConcealsTheReturningSpoiler() throws {
         for (replacement, shown) in [("||NNNN||", [0.0]), ("NNNN", []), ("MMMM", []), ("M||MM||M", [0.0])] {
             var events: [String] = []
-            let screen = try open("Text(message).markdown(.rich)", state: "state message = \"||MMMM||\"") { events.append($0) }
-            var label: Element?
-            screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { label = $0 } } }
-            let text = try XCTUnwrap(label)
+            let screen = try open("Text(message).markdown(.rich)", state: "state message = \"||MMMM||\"") { events.append($0) }, text = try XCTUnwrap(screen.element(withId: "text"))
             screen.click(middle)
             screen.frame(size, scale: 1, time: 1)
             XCTAssertEqual(screen.type.content(text).marks.first?.shown, 1)
 
             screen.change(0) { $0.set("message", .string(replacement)) }
             screen.frame(size, scale: 1, time: 2)
-            screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { label = $0 } } }
-            XCTAssertTrue(text === label)
+            XCTAssertTrue(text === screen.element(withId: "text"))
             XCTAssertEqual(text.style.rawText, replacement)
             XCTAssertEqual(screen.type.content(text).marks.map(\.shown), shown, replacement)
 

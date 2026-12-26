@@ -570,7 +570,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let images: Images
     let shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
-    let spoilers = Spoilers()
+    private(set) lazy var spoilers = Spoilers { [unowned self] e in
+        if let text = self.hosted(e) { return text.hidden }
+        return e.textRuns.hidden
+    }
     public var textFieldInset: CGFloat = 8
     var measureChild: ((Element, CGSize) -> CGSize?)?
     var measureNative: ((Element, CGFloat) -> CGSize?)?
@@ -832,7 +835,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = shownText != nil || s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
-        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
+        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed?.hidden, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
             var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)
             rich.lineHeight = lineHeight
@@ -936,7 +939,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if run.underline { span.flags |= 2 }
             if run.strike { span.flags |= 4 }
             if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link ?? .token("link"), "accent") }
-            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
+            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
                 mark.imageRGBA = span.ink.packed
@@ -968,7 +971,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
         if let hosted = hosted(e) {
             let origin = hosted.origin(in: e)
-            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop)
+            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop, shown: spoilers.shown(e, hosted.hidden, drawing: false))
         }
         let text = text(e), content = text.content
         guard !content.marks.isEmpty || !content.quotes.isEmpty else { return [] }

@@ -786,7 +786,7 @@ public final class Painter {
         cross(swap.move, swap.progress, by: size, on: canvas, from: paint(old), to: paint(nil))
     }
 
-    private func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {
+    func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {
         guard progress > 0 else { return old(canvas) }
         let poses = move.poses(at: progress, across: size), start = stage
         func paint(_ picture: (Canvas) -> Void, _ pose: LoomSwapMove.Pose) {
@@ -2049,15 +2049,15 @@ public final class Painter {
         }
         #endif
         if let hosted = type.hosted(e) {
-            let placed = placed(hosted, e, inner, view), cut = placed.cut
+            let placed = placed(hosted, e, inner, view), cut = placed.cut, shown = type.spoilers.shown(e, hosted.hidden, drawing: true)
             c.cut(to: cut) { c in
                 drawSelection(e, c)
-                guard let morph = look.changes?.hostedMorph else { return draw(hosted, e, look, c, at: placed.origin, visible) }
+                guard let morph = look.changes?.hostedMorph else { return draw(hosted, shown: shown, e, look, c, at: placed.origin, visible) }
                 c.clipping(CGRect(origin: .zero, size: view), Radii()) { draw(morph, at: placed.origin, $0, visible) }
                 contentSteps += 1
                 again(1.0 / 60)
             }
-            return c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { drawEmoji(of: placed, e, $0) }
+            return c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { drawEmoji(of: placed, shown: shown, e, $0) }
         }
         let s = e.style, placed = placed(e, look, inner, view)
         if selection != nil { c.cut(to: placed.cut) { drawSelection(e, $0) } }

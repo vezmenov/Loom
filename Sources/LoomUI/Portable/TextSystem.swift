@@ -633,11 +633,7 @@ public final class TextSystem: TextMeasurer {
         let resizing = liveResizing
         let theme = current
         let identity = theme.identity
-        let palette = paletteKey ?? {
-            let p = LoomSharedTextBoxes.palette(theme)
-            paletteKey = p
-            return p
-        }()
+        let palette = lockedPalette(theme)
         let knownFont = fonts[key.font]?.0
         lock.unlock()
         guard theme.nativeFont(key.font) == nil else { return nil }
@@ -807,11 +803,7 @@ public final class TextSystem: TextMeasurer {
         if !work.isEmpty {
             lock.lock()
             let theme = current
-            let palette = paletteKey ?? {
-                let key = LoomSharedTextBoxes.palette(theme)
-                paletteKey = key
-                return key
-            }()
+            let palette = lockedPalette(theme)
             let state = PrepareState(resizing: liveResizing, theme: theme, identity: theme.identity, palette: palette, revision: generation, fonts: fonts)
             lock.unlock()
             let workers = work.count < 4 ? 1 : min(work.count, max(1, Self.prepareWorkerLimit))
@@ -981,18 +973,18 @@ public final class TextSystem: TextMeasurer {
         return adoptLocked(b)
     }
 
-    private func insert(_ b: TextBox, generation g: Int?) {
-        guard b.key.host == nil else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        if let g = g, g != generation { return }
-        var c = BoxCache()
-        swap(&c, &boxCache)
-        defer { swap(&c, &boxCache) }
-        insertLocked(b, into: &c)
+    private func lockedPalette(_ theme: LoomTheme) -> Int {
+        let key = paletteKey ?? LoomSharedTextBoxes.palette(theme)
+        paletteKey = key
+        return key
     }
 
-    private func insertBatch(_ boxes: [TextBox], generation g: Int?) {
+    private func insert(_ b: TextBox, generation g: Int?) {
+        guard b.key.host == nil else { return }
+        insertBatch(CollectionOfOne(b), generation: g)
+    }
+
+    private func insertBatch(_ boxes: some Collection<TextBox>, generation g: Int?) {
         guard !boxes.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -1162,11 +1154,7 @@ public final class TextSystem: TextMeasurer {
         let resizing = liveResizing
         let theme = current
         let identity = theme.identity
-        let palette = paletteKey ?? {
-            let key = LoomSharedTextBoxes.palette(theme)
-            paletteKey = key
-            return key
-        }()
+        let palette = lockedPalette(theme)
         let knownFont = fonts[k.font]?.0
         lock.unlock()
         guard !k.secret, let pool = sharedBoxes else {
@@ -1248,11 +1236,7 @@ public final class TextSystem: TextMeasurer {
             resizing = liveResizing
             theme = current
             identity = theme.identity
-            palette = paletteKey ?? {
-                let key = LoomSharedTextBoxes.palette(theme)
-                paletteKey = key
-                return key
-            }()
+            palette = lockedPalette(theme)
             known = fonts[k.font]
             revision = generation
             lock.unlock()
