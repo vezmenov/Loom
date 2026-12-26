@@ -39,6 +39,8 @@ struct Client {
     queue: EventQueue<State>,
     state: State,
     held: Option<Held>,
+    hiding: Option<bool>,
+    concealed: Option<u32>,
 }
 
 struct Held {
@@ -149,7 +151,7 @@ impl Client {
     fn new(connection: &Connection, end: Instant) -> Self {
         let queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
-        let mut client = Self { queue, state: State::default(), held: None };
+        let mut client = Self { queue, state: State::default(), held: None, hiding: None, concealed: None };
         for _ in 0..2 {
             client.sync(connection, end);
         }
@@ -187,11 +189,19 @@ impl Client {
         catch_up(&mut self.queue, &mut self.state).is_some() && self.state.is_locked
     }
 
+    fn is_concealed(&self) -> bool {
+        self.held.is_some() || self.hiding.is_some()
+    }
+
+    fn entered(&mut self) -> Option<u32> {
+        self.queue.dispatch_pending(&mut self.state).ok()?;
+        Some(self.state.pointer.as_ref()?.entered.as_ref()?.0)
+    }
+
     fn conceal(&mut self) {
-        if self.held.is_some()
-            && let Some(Pointer { pointer, entered: Some((serial, _)) }) = &self.state.pointer
-        {
-            pointer.set_cursor(*serial, None, 0, 0);
+        self.concealed = self.entered().filter(|_| self.is_concealed());
+        if let (Some(serial), Some(Pointer { pointer, .. })) = (self.concealed, &self.state.pointer) {
+            pointer.set_cursor(serial, None, 0, 0);
             self.catch_up();
         }
     }
@@ -235,6 +245,36 @@ pub fn lock() -> bool {
 
 pub fn is_held() -> bool {
     with(|client| client.held.is_some()).unwrap_or_default()
+}
+
+pub fn is_concealed() -> bool {
+    with(|client| client.is_concealed()).unwrap_or_default()
+}
+
+pub fn show(visible: bool) {
+    if visible {
+        with(|client| client.hiding = None);
+        return;
+    }
+    let end = Instant::now() + PATIENCE;
+    DESK.with_borrow_mut(|desk| {
+        let Some(Desk { connection, client, .. }) = desk else { return };
+        let client = client.get_or_insert_with(|| Client::new(connection, end));
+        client.sync(connection, end);
+        client.hiding = Some(false);
+    });
+}
+
+pub fn starts_hiding() -> bool {
+    with(|client| client.hiding.as_mut().is_some_and(|is_started| !std::mem::replace(is_started, true))).unwrap_or_default()
+}
+
+pub fn stay_hidden() {
+    with(|client| {
+        if client.hiding == Some(true) && client.entered() != client.concealed {
+            client.conceal();
+        }
+    });
 }
 
 pub fn starts_following() -> bool {

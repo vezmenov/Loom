@@ -216,7 +216,7 @@ impl Steps {
     }
 
     pub fn paint(&self, scene: &Scene, stills: Vec<AnyElement>, window: &mut Window, cx: &mut App) {
-        scene.show_cursor(window);
+        super::pointer::paint(scene.cursor, window, cx);
         let mut turning = self.turning.iter();
         for mut still in stills {
             still.paint(window, cx);

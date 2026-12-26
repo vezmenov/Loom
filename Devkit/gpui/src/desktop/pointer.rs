@@ -1,5 +1,5 @@
 use super::window;
-use gpui::CursorStyle;
+use gpui::{App, CursorStyle, Window};
 use safer_ffi::prelude::*;
 use std::cell::RefCell;
 
@@ -32,10 +32,17 @@ pub fn swap(kept: &mut Pointer) {
 
 pub fn show(page: u32) -> u32 {
     let shown = POINTER.with_borrow_mut(|p| p.show(page));
-    if super::pointer_lock::is_held() { CONCEALED } else { shown }
+    if super::pointer_lock::is_concealed() { CONCEALED } else { shown }
 }
 
-pub fn style(kind: u32) -> CursorStyle {
+pub fn paint(kind: u32, window: &mut Window, cx: &mut App) {
+    window.set_window_cursor_style(style(kind));
+    if kind == CONCEALED && super::pointer_lock::starts_hiding() {
+        window.defer(cx, |_, _| super::pointer_lock::conceal());
+    }
+}
+
+fn style(kind: u32) -> CursorStyle {
     match kind {
         1 => CursorStyle::PointingHand,
         2 => CursorStyle::IBeam,
@@ -84,10 +91,10 @@ pub fn loom_cursor_release() {
     });
 }
 
-#[cfg(target_os = "windows")]
 #[ffi_export]
 pub fn loom_cursor_visible(visible: bool) {
-    winsafe::ShowCursor(visible);
+    super::pointer_lock::show(visible);
+    window::loom_host_redraw();
 }
 
 #[cfg(test)]
