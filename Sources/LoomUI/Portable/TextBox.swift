@@ -364,6 +364,10 @@ final class TextBox {
         return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
     }
 
+    var hidden: LoomHiddenText {
+        LoomHiddenText(string, spoilers: spoilers, images: zip(images, imageNames).map { (range: $0.range, name: $1) }, emojis: emojis)
+    }
+
     func isSpoiler(_ range: NSRange) -> Bool {
         spoilers.contains { NSIntersectionRange($0, range).length > 0 }
     }
