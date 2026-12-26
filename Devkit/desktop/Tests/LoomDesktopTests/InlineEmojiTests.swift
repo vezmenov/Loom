@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -268,4 +267,3 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
         XCTAssertEqual(source.media.map(\.playback), [[true, false], [true], [true]])
     }
 }
-#endif

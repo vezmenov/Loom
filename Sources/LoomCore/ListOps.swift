@@ -175,24 +175,12 @@ enum ListKeyExtractor: Hashable {
     }
 
     static func from(node: Node, exprs: [Expr]) -> ListKeyExtractor {
-        let base = Int(node.locals)
         guard let keyProp = node.prop(.key) else { return .identity }
         switch keyProp {
         case let .constant(v):
             return .constant(v)
         case let .expr(x):
-            let ex = exprs[Int(x)]
-            switch ex.fast {
-            case let .operand(.local(l)) where l == base:
-                return .identity
-            case let .operand(.localField(l, site)) where l == base:
-                return .field(site)
-            default:
-                if let sites = fieldPathSites(in: ex, base: base) {
-                    return .fieldPath(sites)
-                }
-                return .expr(x, base, itemOnly: usesOnlyItem(ex, base: base))
-            }
+            return pure(node: node, exprs: exprs) ?? .expr(x, Int(node.locals), itemOnly: false)
         default:
             return .identity
         }

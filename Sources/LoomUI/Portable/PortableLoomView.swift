@@ -512,8 +512,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var usesAccessibilityRowProxy: ((Element) -> Bool)?
     public var accessibilityRowProxyPolicy: (() -> (id: String, includes: Bool, model: AnyObject?))?
     public var scrollerInsets = NSEdgeInsets() { didSet { if !NSEdgeInsetsEqual(scrollerInsets, oldValue) { insetScrollers() } } }
-    public var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { followsKeyWindow(); syncHostedPlayback() } } }
-    public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { syncHostedPlayback() } } }
+    public var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { inactivePauseChanged() } } }
+    public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { inactivePauseChanged() } } }
     let windowObservations = LoomHostObservations()
     var insetsScrollers = false
     public var routesKeys = true
@@ -1153,10 +1153,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     func syncNativePlayback(in viewport: CGRect, _ starts: inout LoomHostedStarts) -> Bool {
         slots?.syncPlayback { element, host, player in
-            guard playbackActive, !host.isHidden else { return false }
-            if let view = host.hostView, showsPresented(view) { return player.playsInBackgroundWindow || !isInactiveForPause(element) }
+            guard playbackActive, !host.isHidden, player.playsInBackgroundWindow || window?.isForeground == true else { return false }
+            if let view = host.hostView, showsPresented(view) { return true }
             guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), host.hostView?.superview === self,
-                  player.playsInBackgroundWindow || !isInactiveForPause(element),
                   !viewport.isEmpty, !host.frame.isEmpty else { return false }
             guard player.clipsToScrollViewport else { return host.frame.intersects(viewport) }
             return LoomImageVisibility.isVisible(host.frame, of: element, in: viewport) { rect(of: $0) }
@@ -1171,7 +1170,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     func replaceChildDocument(for element: Element) { slots?.unmount(element) }
-    func finishChildDocumentsChange() { updateNow() }
+    func redrawAll() { updateNow() }
 
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { slots?.control(of: element) as? LoomChildDocumentControl }
 

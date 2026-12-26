@@ -144,20 +144,29 @@ extension LoomView {
         return window.isVisible && !window.isMiniaturized && (ignoringOcclusion || window.isOccluded != true)
     }
 
-    func isInactiveForPause(_ element: Element) -> Bool {
+    @_spi(LoomDesktop) public func pausesLoops(in element: Element) -> Bool {
+        if documentLayer != nil {
+            guard let mount = viewAround as? LoomLayerView, let document = mount.superview as? LoomView, let holder = mount.hosted.hostedMount?.element else { return false }
+            return document.pausesLoops(in: holder)
+        }
         guard pausesWhenInactive, let window, !window.isKeyWindow else { return false }
         guard let id = inactivePauseRootId else { return true }
         return sequence(first: element) { $0.layoutParent }.contains { $0.style.id == id }
     }
 
+    func inactivePauseChanged() { if let window { LoomHostMotion.requestFrame(in: window) } }
+
     func followsKeyWindow() {
+        guard let window else { return windowObservations.stopAll() }
         let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
         let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
         for name in key + visibility {
-            guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
-            windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
+            windowObservations.watch(name, of: window) { [weak self] in
+                guard let self else { return }
+                syncHostedPlayback()
+                if pausesWhenInactive, key.contains(name) { inactivePauseChanged() }
+            }
         }
-        guard let window else { return windowObservations.stop(LoomPresentedWindow.willCloseNotification) }
         windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }
     }
 }
