@@ -158,6 +158,10 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
         XCTAssertEqual(source.media.map(\.playback), [[true], [true]])
         let rect = view.rect(of: text)
         XCTAssertEqual(color(try screenshot(), CGPoint(x: rect.minX + rect.width / 4, y: rect.midY)), Self.blue)
+        let hosted = try show(host, text: try hostText("42", spoiler: true)), place = try emojiCenter(hosted), hostedScreen = try XCTUnwrap(hosted.surface as? Screen)
+        hostedScreen.type.spoilers.reveal(try XCTUnwrap(hosted.element(id: "host")))
+        for _ in 0..<4 { draw() }
+        XCTAssertEqual(color(try screenshot(), place), Self.green)
     }
 
     func testAPlayingEmojiTakesTheInkThatTheHostNames() throws {

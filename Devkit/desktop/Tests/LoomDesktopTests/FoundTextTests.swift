@@ -113,7 +113,7 @@ final class FoundTextTests: DesktopTextTestCase {
         screen.updateNow()
         XCTAssertEqual(changes, 2)
         XCTAssertFalse(spoilers.reveals(other))
-        XCTAssertEqual(spoilers.shown(other, other.textRuns, drawing: true), 1)
+        XCTAssertEqual(spoilers.shown(other, other.textRuns.hidden, drawing: true), 1)
         XCTAssertFalse(spoilers.cover(outside: root))
     }
 

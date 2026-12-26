@@ -200,6 +200,29 @@ final class HostedDecorationTests: XCTestCase {
         XCTAssertEqual(drawn, 3)
     }
 
+    func testAnOpenedTextIsDrawnLikeOneThatHidesNothing() throws {
+        let box = CGRect(origin: .zero, size: try layout().size)
+        var isOpen = false
+        let decoration = LoomHostTextDecoration(bounds: box) { [pale, green] context, _, letters in
+            context.setFillColor(isOpen ? pale : green)
+            context.fill(box)
+            letters()
+        }
+        for text in [try layout(), try layout(decoration)] {
+            isOpen = false
+            let covered = try view(text.withSpoilers([(NSRange(location: 0, length: 6), box)], color: nil)), screen = try XCTUnwrap(covered.surface as? Screen)
+            XCTAssertNotNil(covered.snapshotImage(scale: 1))
+            screen.type.spoilers.reveal(try XCTUnwrap(covered.element(id: "text")))
+            isOpen = true
+            screen.type.spoilers.time += Spoilers.duration / 2
+            let fading = covered.snapshotImage(scale: 1)?.pixels
+            screen.type.spoilers.time += Spoilers.duration
+            let opened = covered.snapshotImage(scale: 1)?.pixels, plain = try view(text).snapshotImage(scale: 1)?.pixels
+            XCTAssertNotEqual(fading, plain)
+            XCTAssertEqual(opened, plain)
+        }
+    }
+
     func testReplayedRowsShowTheSameDecoratedTexts() throws {
         let size = try layout().size, box = CGRect(x: -3, y: -2, width: size.width + 6, height: size.height + 4)
         let text = try layout(LoomHostTextDecoration(bounds: box) { [pale] context, _, letters in
