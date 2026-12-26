@@ -172,7 +172,21 @@ mod tests {
         assert_eq!(loom_pointer_move(), LoomPointerMove::default());
         assert!(!loom_pointer_locked());
         assert_eq!(push(-900, 0).0, 0);
-        let show = |server: &Server| server.connection.xfixes_show_cursor(server.root).unwrap().check();
-        assert!(SERVER.with(|server| show(server.get().unwrap().as_ref().unwrap())).is_err(), "the cursor was still hidden");
+        let try_show = |server: &Server| server.connection.xfixes_show_cursor(server.root).unwrap().check();
+        assert!(SERVER.with(|server| try_show(server.get().unwrap().as_ref().unwrap())).is_err(), "the cursor was still hidden");
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn a_hidden_mouse_comes_back() {
+        assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        PRESSED.set(Some(1));
+        let shows = || with(|server, _| Ok(server.connection.xfixes_show_cursor(server.root)?.check()?)).is_some();
+        assert!(!shows());
+        super::super::show(false);
+        assert!(shows() && !shows());
+        super::super::show(false);
+        super::super::show(true);
+        assert!(!shows());
     }
 }

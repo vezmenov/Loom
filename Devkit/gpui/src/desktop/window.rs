@@ -843,6 +843,7 @@ fn listen(window: &mut Window) {
     super::touch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && (!cx.has_active_drag() || drag_out::carries_text()) && !drag_out::takes_moves() {
+            super::pointer_lock::stay_hidden();
             panes::enter(window);
             if carry::moved(e.pressed_button.is_some(), window, cx) {
                 return;

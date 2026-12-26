@@ -33,6 +33,19 @@ final class SoundTests: XCTestCase {
         XCTAssertFalse(sound.stop())
     }
 
+    func testTheMouseIsHiddenUntilTheLastUnhide() throws {
+        let idle = LinuxIdleTime(isWaylandSession: false, mutter: { nil }, screenSaver: { nil })
+        let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle, sounds: HostSounds(folders: []))
+        let feedback = try XCTUnwrap(platform.sounds as? LinuxFeedback)
+        for hide in [true, true, false, false] {
+            hide ? platform.cursor.hide() : platform.cursor.unhide()
+            platform.cursor.set(.pointingHand)
+        }
+        XCTAssertFalse(feedback.isCursorHidden)
+        platform.cursor.hide()
+        XCTAssertTrue(feedback.isCursorHidden)
+    }
+
     func testCommonFormatsNeedNoOtherProgram() throws {
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
         for name in ["tone.mp3", "tone.flac", "tone.m4a", "tone.aac", "tone.caf", "tone.ogg"] {

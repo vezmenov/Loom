@@ -61,7 +61,7 @@ mod x11;
 pub use follow::{follow, pressed};
 #[cfg(target_os = "linux")]
 pub use wayland::leave;
-pub use wayland::is_held;
+pub use wayland::{conceal, is_concealed, starts_hiding, stay_hidden};
 #[cfg(target_os = "linux")]
 use x11 as desk;
 
@@ -77,9 +77,19 @@ mod wayland {
         Default::default()
     }
 
-    pub fn is_held() -> bool {
+    pub fn is_concealed() -> bool {
         false
     }
+
+    pub fn show(_: bool) {}
+
+    pub fn starts_hiding() -> bool {
+        false
+    }
+
+    pub fn stay_hidden() {}
+
+    pub fn conceal() {}
 
     pub fn unlock() {}
 }
@@ -141,6 +151,11 @@ mod desk {
     pub fn free() {}
 
     pub fn show(_: bool) {}
+}
+
+pub fn show(visible: bool) {
+    desk::show(visible);
+    wayland::show(visible);
 }
 
 #[ffi_export]
