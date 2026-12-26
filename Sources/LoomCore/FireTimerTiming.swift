@@ -191,20 +191,12 @@ public enum FireTimerEmitter {
         guard let first = Int(exactly: (oldest * rate).rounded(.up)), let last = Int(exactly: (elapsed * rate).rounded(.down)), first <= last else { return [] }
         return (first...last).compactMap { index in
             let birth = Double(index) / rate, age = elapsed - birth
-            var seed = UInt64(index)
+            var random = LoomParticleRandom(UInt64(index))
             let opacity = 1 - fade * age
-            guard age <= lifetime + lifetimeRange * signed(&seed), opacity > 0 else { return nil }
+            guard age <= lifetime + lifetimeRange * random.spread(), opacity > 0 else { return nil }
             let angle = FireTimerTiming.angle(FireTimerTiming.share(timeout - birth, timeout: timeout)), head = geometry.head(angle)
-            let direction = Double(FireTimerTiming.longitude(angle)) + spread / 2 * signed(&seed), distance = (velocity + velocityRange * signed(&seed)) * age
+            let direction = Double(FireTimerTiming.longitude(angle)) + spread / 2 * random.spread(), distance = (velocity + velocityRange * random.spread()) * age
             return Spark(position: CGPoint(x: Double(head.x) + cos(direction) * distance, y: Double(head.y) + sin(direction) * distance), opacity: opacity)
         }
-    }
-
-    private static func signed(_ seed: inout UInt64) -> Double {
-        seed &+= 0x9e3779b97f4a7c15
-        var z = seed
-        z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
-        z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
-        return Double((z ^ (z >> 31)) >> 11) / Double(1 << 52) - 1
     }
 }

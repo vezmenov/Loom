@@ -289,19 +289,8 @@ public enum PieChartParticles {
     public static let delay: TimeInterval = 0.37
     public static let lead: TimeInterval = 997
 
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9e3779b97f4a7c15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
-            z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
-            return z ^ (z >> 31)
-        }
-    }
-
     public static let tracks: [Track] = {
-        var g = Seeded(state: 0x5049_4543_4841_5254)
+        var g = LoomParticleRandom(0x5049_4543_4841_5254)
         return (0..<count / instances).map { i in
             let angle = CGFloat(i) / CGFloat(count) * .pi * 2
             let cycle = (0..<lives).map { _ in

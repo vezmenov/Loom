@@ -570,7 +570,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let images: Images
     let shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
-    let spoilers = Spoilers()
+    private(set) lazy var spoilers = Spoilers { [unowned self] e in
+        if let text = self.hosted(e) { return text.hidden }
+        return e.textRuns.hidden
+    }
     public var textFieldInset: CGFloat = 8
     var alignsTextFieldsByWritingDirection = false
     var measureChild: ((Element, CGSize) -> CGSize?)?
@@ -729,6 +732,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
+    func piece(_ units: Range<Int>, of placed: Placed) -> LoomTextPiece {
+        piece(of: placed.block, from: units.lowerBound, to: units.upperBound, token: false) { Self.bytes(of: placed.text, from: units.lowerBound, to: units.upperBound) }
+    }
+
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {
         func make() -> LoomTextPiece {
             let bytes = bytes()
@@ -745,29 +752,34 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return piece
     }
 
+    static func letters(of string: String, in part: (units: Range<Int>, bytes: Range<Int>)?) -> [LoomTextMorph.Letter]? {
+        guard part?.bytes.count ?? string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
+        let letters = part.map { LoomTextMorph.letters(of: string, in: $0.units, from: $0.bytes.lowerBound) } ?? LoomTextMorph.letters(of: string)
+        return letters.count <= LoomTextMorph.maxLetters ? letters : nil
+    }
+
+    static func style(of span: Span, in styles: inout [Span]) -> Int {
+        var style = span
+        style.text = ""
+        if let known = styles.firstIndex(of: style) { return known }
+        styles.append(style)
+        return styles.count - 1
+    }
+
     func letters(_ placed: Placed, in part: (units: Range<Int>, bytes: Range<Int>)? = nil, styles: inout [Span]) -> LoomTextMorph.Text? {
         let block = placed.block, string = placed.string
-        guard placed.drawsLetters, part?.bytes.count ?? string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
-        let letters = part.map { LoomTextMorph.letters(of: string, in: $0.units, from: $0.bytes.lowerBound) } ?? LoomTextMorph.letters(of: string)
-        guard letters.count <= LoomTextMorph.maxLetters else { return nil }
+        guard placed.drawsLetters, let letters = Self.letters(of: string, in: part) else { return nil }
         var ends = 0
         let spans = placed.content.spans.map { span in
             ends += span.text.utf8.count
-            var style = span
-            style.text = ""
-            if let known = styles.firstIndex(of: style) { return (end: ends, style: known) }
-            styles.append(style)
-            return (end: ends, style: styles.count - 1)
+            return (end: ends, style: Self.style(of: span, in: &styles))
         }
         var text = LoomTextMorph.Text(string), line = 0, span = 0
         for letter in letters {
             while line + 1 < block.lines, block.start(line + 1) <= letter.bytes.lowerBound { line += 1 }
             while span + 1 < spans.count, spans[span].end <= letter.bytes.lowerBound { span += 1 }
             guard letter.bytes.upperBound <= block.end(line), piece(letter, of: block).count > 0 else { continue }
-            let extent = block.extent(line, letter.bytes), baseline = Double(placed.origin.y) + block.baselines[line]
-            let left = Double(placed.origin.x) + block.lead(line, width: placed.width, align: placed.align) + extent.left
-            let frame = CGRect(x: left, y: baseline - block.ascent, width: extent.right - extent.left, height: block.ascent + block.descent)
-            text.add(letter, line: line, frame: frame, baseline: CGFloat(baseline), style: spans[span].style)
+            text.add(letter, line: line, frame: placed.frame(of: letter.bytes, in: line), baseline: placed.start(of: line).y, style: spans[span].style)
         }
         return text
     }
@@ -824,7 +836,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = shownText != nil || s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
-        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
+        let shown = shownText == nil && drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed?.hidden, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
             var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown, for: e)
             rich.lineHeight = lineHeight
@@ -928,7 +940,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if run.underline { span.flags |= 2 }
             if run.strike { span.flags |= 4 }
             if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link ?? .token("link"), "accent") }
-            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
+            var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown : 1)
             if let image = run.image ?? run.emoji {
                 mark.image = image
                 mark.imageRGBA = span.ink.packed
@@ -960,7 +972,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
         if let hosted = hosted(e) {
             let origin = hosted.origin(in: e)
-            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop)
+            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop, shown: spoilers.shown(e, hosted.hidden, drawing: false))
         }
         let text = text(e), content = text.content
         guard !content.marks.isEmpty || !content.quotes.isEmpty else { return [] }

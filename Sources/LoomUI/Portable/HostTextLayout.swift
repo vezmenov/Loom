@@ -209,6 +209,10 @@ public struct LoomHostTextLayout {
         self.estimatedCost = string.utf16.count * 2 + glyphCount * 24 + 512 + fillCount * MemoryLayout<(CGRect, LoomColor)>.stride + extraCost
     }
 
+    @_spi(LoomDesktop) public var splitsLetters: Bool {
+        spoilers.isEmpty && quotes.isEmpty && emojis.isEmpty && decoration == nil && lineFills.isEmpty && !lines.isEmpty
+    }
+
     @_spi(LoomDesktop) public var emojiRects: [(rect: CGRect, id: String, spoiler: Bool)] {
         let covers = spoilers.map(\.rect)
         return emojis.map { ($0.rect, $0.id, LoomInlineEmoji.isConcealed($0.rect, by: covers)) }
@@ -249,7 +253,7 @@ public struct LoomHostTextLayout {
     }
 
     public func withSpoilers(_ spoilers: [(range: NSRange, rect: CGRect)], color: LoomColor?) -> Self {
-        guard supported, !spoilers.isEmpty else { return self }
+        guard supported else { return self }
         var result = self
         result.spoilers = spoilers
         result.spoilerColor = color

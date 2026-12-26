@@ -66,6 +66,7 @@ final class TextBox {
     var pickerRun: PickerEmojiRaster.Run?
     #endif
     var hostDecoration: LoomHostTextDecoration?
+    var hostSplitsLetters = false
     var hostSelectionGeometry: LoomHostTextDecoration.SelectionGeometry?
     var selectionGeometry: LoomHostTextDecoration.SelectionGeometry? { hostDecoration?.selectionGeometry ?? hostSelectionGeometry }
     var usesRectangularSelection = false
@@ -361,6 +362,10 @@ final class TextBox {
     var underlined: Bool {
         if key.underline { return true }
         return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
+    }
+
+    var hidden: LoomHiddenText {
+        LoomHiddenText(string, spoilers: spoilers, images: zip(images, imageNames).map { (range: $0.range, name: $1) }, emojis: emojis)
     }
 
     func isSpoiler(_ range: NSRange) -> Bool {

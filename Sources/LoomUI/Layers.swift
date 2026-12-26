@@ -901,6 +901,11 @@ final class TextRasterizer {
     enum Drawing {
         case image(CGImage)
         case bands([StreamedText.Band])
+
+        var image: CGImage? {
+            if case .image(let image) = self { return image }
+            return nil
+        }
     }
 
     private struct Job {
@@ -980,12 +985,13 @@ final class TextRasterizer {
         for h in hosted { h.layer.finishContents(h.image, version: h.version) }
     }
 
-    private static func shared(_ jobs: [Job]) -> (first: [Int], slot: [Int]) {
-        var unique: [Key: Int] = [:], first: [Int] = []
-        unique.reserveCapacity(jobs.count)
-        let slot = jobs.enumerated().map { i, j -> Int in
-            if !j.banded, let k = unique[j.plan.key] { return k }
-            if !j.banded { unique[j.plan.key] = first.count }
+    private static func shared<Item, ID: Hashable>(_ items: [Item], by id: (Item) -> ID?) -> (first: [Int], slot: [Int]) {
+        var unique: [ID: Int] = [:], first: [Int] = []
+        unique.reserveCapacity(items.count)
+        let slot = items.enumerated().map { i, item -> Int in
+            let key = id(item)
+            if let key, let k = unique[key] { return k }
+            if let key { unique[key] = first.count }
             first.append(i)
             return first.count - 1
         }
@@ -1005,43 +1011,18 @@ final class TextRasterizer {
             return
         }
         let jobs = taken
-        let (first, slot) = Self.shared(jobs)
+        let (first, slot) = Self.shared(jobs) { $0.banded ? nil : $0.plan.key }
         let shared = first.count
-        var uniqueLive: [LiveTextLayer.Key: Int] = [:]
-        uniqueLive.reserveCapacity(live.count)
-        var firstLive: [Int] = []
-        var liveSlot: [Int] = []
-        for (i, l) in live.enumerated() {
-            if l.raster.box.key.host == nil, let key = l.layer.key {
-                if let k = uniqueLive[key] {
-                    liveSlot.append(k)
-                } else {
-                    uniqueLive[key] = firstLive.count
-                    liveSlot.append(firstLive.count)
-                    firstLive.append(i)
-                }
-            } else {
-                liveSlot.append(firstLive.count)
-                firstLive.append(i)
-            }
-        }
-        let sharedLive = firstLive.count
-        let count = shared + sharedLive
-        let draw: (Int) -> Drawing? = { [first, live, firstLive] k in
+        let (firstLive, liveSlot) = Self.shared(live) { $0.raster.box.key.host == nil ? $0.layer.key : nil }
+        let draw: (Int) -> Drawing? = { [live] k in
             k < shared ? jobs[first[k]].draw() : live[firstLive[k - shared]].raster.draw().map(Drawing.image)
         }
-        let drawings = LoomParallel.mapOffMain(count, queue: queue, draw)
+        let drawings = LoomParallel.mapOffMain(shared + firstLive.count, queue: queue, draw)
         for (k, i) in first.enumerated() {
             keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
         }
         for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
-        for (i, l) in live.enumerated() {
-            guard case .image(let image) = drawings[shared + liveSlot[i]] else {
-                l.layer.finishContents(nil, version: l.version)
-                continue
-            }
-            l.layer.finishContents(image, version: l.version)
-        }
+        for (i, l) in live.enumerated() { l.layer.finishContents(drawings[shared + liveSlot[i]]?.image, version: l.version) }
     }
 
     func cached(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
@@ -1068,10 +1049,7 @@ final class TextRasterizer {
     }
 
     func miss(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, completion: @escaping (CGImage?) -> Void) {
-        draw(plan, box: box, color: color, scale: scale, async: async) { drawing in
-            guard case .image(let image) = drawing else { return completion(nil) }
-            completion(image)
-        }
+        draw(plan, box: box, color: color, scale: scale, async: async) { completion($0?.image) }
     }
 
     func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, completion: @escaping (Drawing?) -> Void) {
@@ -1107,7 +1085,7 @@ final class TextRasterizer {
         var takenLive: [LiveJob] = []
         swap(&takenLive, &liveBatch)
         let live = takenLive
-        let (first, slot) = Self.shared(jobs)
+        let (first, slot) = Self.shared(jobs) { $0.banded ? nil : $0.plan.key }
         let shared = first.count
         afterFrame.add {
             let drawings = LoomParallel.map(shared + live.count) { i in
@@ -1120,13 +1098,7 @@ final class TextRasterizer {
                 for job in jobs { self.drawing.remove(job.plan.key) }
                 LoomFrameCommit.deliver(refreshingShaders: true) {
                     for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
-                    for (l, drawing) in zip(live, drawings[shared...]) {
-                        guard case .image(let image) = drawing else {
-                            l.layer.finishContents(nil, version: l.version)
-                            continue
-                        }
-                        l.layer.finishContents(image, version: l.version)
-                    }
+                    for (l, drawing) in zip(live, drawings[shared...]) { l.layer.finishContents(drawing?.image, version: l.version) }
                 }
             }
         }
@@ -1587,20 +1559,7 @@ final class TextLayer: LoomLayer {
         generation += 1
     }
 
-    func keepsReveal(_ next: TextBox?) -> Bool {
-        if box === next { return true }
-        guard let box, let next, box.string == next.string, box.spoilers == next.spoilers else { return false }
-        if !box.images.isEmpty || !next.images.isEmpty {
-            let current = zip(box.images, box.imageNames).lazy.filter { box.isSpoiler($0.0.range) }
-            let replacement = zip(next.images, next.imageNames).lazy.filter { next.isSpoiler($0.0.range) }
-            guard current.elementsEqual(replacement, by: { $0.0.range == $1.0.range && $0.1 == $1.1 }) else { return false }
-        }
-        if box.emojis.isEmpty && next.emojis.isEmpty { return true }
-        func covered(_ emoji: (range: NSRange, id: String)) -> Bool {
-            box.isSpoiler(emoji.range)
-        }
-        return box.emojis.lazy.filter(covered).elementsEqual(next.emojis.lazy.filter(covered), by: ==)
-    }
+    func keepsReveal(_ next: TextBox?) -> Bool { box === next || box?.hidden == next?.hidden }
 
     override func configure(_ e: Element, theme: LoomTheme) {
         var newBox = e.textLayout as? TextBox
