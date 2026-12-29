@@ -9,26 +9,17 @@ struct LoomTextEdit {
     var caret: Int { selection.upperBound }
 }
 
-struct LoomSpellingWord: Equatable {
-    let range: Range<Int>
-
-    static func typed(at caret: Int, in words: [Self]) -> Self? { words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound } }
-
-    static func words(in letters: [UInt16], _ range: Range<Int>) -> [Self] {
-        letters[range].split(separator: 0x20).filter { $0.count > 1 }.map { Self(range: $0.startIndex..<$0.endIndex) }
-    }
-
-    static func surroundings(of range: Range<Int>, in letters: [UInt16]) -> Range<Int> {
-        var start = range.lowerBound, end = range.upperBound
-        while start > 0, letters[start - 1] != 0x20 { start -= 1 }
-        while end < letters.count, letters[end] != 0x20 { end += 1 }
-        return start..<end
-    }
-}
-
 final class LoomSpellingChecker {
     var revision = 0
-    func misspellings(among words: [LoomSpellingWord]) -> [Range<Int>] { words.map(\.range).filter { ($0.count + revision) % 3 == 1 } }
+
+    func check(_ letters: [UInt16], around part: Range<Int>, typingAt caret: Int?, inTurns _: Bool) -> (range: Range<Int>, typed: Range<Int>?, wrong: [Range<Int>]) {
+        var start = part.lowerBound, end = part.upperBound
+        while start > 0, letters[start - 1] != 0x20 { start -= 1 }
+        while end < letters.count, letters[end] != 0x20 { end += 1 }
+        let words = letters[start..<end].split(separator: 0x20).filter { $0.count > 1 }.map { $0.startIndex..<$0.endIndex }
+        let typed = caret.flatMap { caret in words.first { $0.lowerBound <= caret && caret <= $0.upperBound } }
+        return (start..<end, typed, words.filter { $0 != typed && ($0.count + revision) % 3 == 1 })
+    }
 }
 
 var state: UInt64 = 4622

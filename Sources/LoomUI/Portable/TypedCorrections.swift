@@ -1,11 +1,10 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
-import LoomSpelling
 
 struct TypedCorrections {
     struct Place: Equatable {
         let range: NSRange
-        let word: LoomSpellingWord
         let written: String
         let next: String
         let startsSentence: Bool
@@ -40,19 +39,20 @@ extension LoomTypesetEditor {
         guard isAutomaticSpellingCorrectionEnabled, Self.speller != nil, typed.last?.isWhitespace == true,
               let checked = LoomTextCheckingSession.typedRange(in: text, caret: caret) else { return }
         let start = max(checked.location, caret - Self.farthest)
-        guard let found = LoomSpellingWord.finished(in: Array(text.substring(with: NSRange(location: start, length: caret - start)).utf16)) else { return }
-        let range = NSRange(location: start + found.word.range.lowerBound, length: found.word.range.count)
-        let place = TypedCorrections.Place(range: range, word: found.word, written: text.substring(with: range),
-                                           next: text.substring(with: NSRange(location: NSMaxRange(range), length: 1)), startsSentence: found.startsSentence)
+        let found = loom_spelling_finished(Array(text.substring(with: NSRange(location: start, length: caret - start)).utf16), caret - start)
+        guard found.ok else { return }
+        let range = NSRange(location: start + found.start, length: found.end - found.start)
+        let place = TypedCorrections.Place(range: range, written: text.substring(with: range),
+                                           next: text.substring(with: NSRange(location: NSMaxRange(range), length: 1)), startsSentence: found.starts_sentence)
         if corrections.start(place) { resumeCorrection() }
     }
 
     func resumeCorrection() {
         guard let place = corrections.waiting else { return }
         guard mayCorrect(place), let speller = Self.speller else { return corrections.waiting = nil }
-        guard !speller.misspellings(among: [place.word]).isEmpty else { return }
+        guard !speller.misspellings(in: place.written).isEmpty else { return }
         corrections.waiting = nil
-        speller.correction(for: place.word, startsSentence: place.startsSentence) { [weak self] in
+        speller.correction(for: place.written, startsSentence: place.startsSentence) { [weak self] in
             if let self, let correction = $0, self.mayCorrect(place) { self.correct(place, with: correction) }
         }
     }

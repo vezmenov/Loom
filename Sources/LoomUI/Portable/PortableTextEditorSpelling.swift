@@ -1,6 +1,5 @@
 #if LOOM_PORTABLE
 import Foundation
-import LoomSpelling
 
 extension LoomTypesetEditor {
     public static func checkSpellingAgain() { editors.live.forEach { $0.checkSpellingAgain() } }
@@ -18,10 +17,8 @@ extension LoomTypesetEditor {
 
     func misspellings(in range: NSRange, typingAt caret: Int?) -> [NSRange] {
         guard let speller = Self.speller else { return [] }
-        let words = LoomSpellingWord.words(in: characters.substring(with: range))
-        let typed = caret.flatMap { LoomSpellingWord.typed(at: $0 - range.location, in: words) }
-        let wrong = speller.misspellings(among: words.filter { $0 != typed }) + (typed.map { [$0.range] } ?? [])
-        return wrong.map { NSRange(location: range.location + $0.lowerBound, length: $0.count) }
+        let checked = speller.check(Array(characters.substring(with: range).utf16), typingAt: caret.map { $0 - range.location })
+        return (checked.wrong + (checked.typed.map { [$0] } ?? [])).map { NSRange(location: range.location + $0.lowerBound, length: $0.count) }
     }
 
     private func checkSpellingAgain() {

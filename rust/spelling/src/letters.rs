@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 static LETTERS: [u64; 1024] = {
     let mut result = [0; 1024];
@@ -281,6 +281,17 @@ pub(crate) fn composed(letters: impl IntoIterator<Item = u16>) -> Vec<u16> {
         }
     }
     result
+}
+
+pub(crate) fn canonical(letters: &[u16]) -> Cow<'_, [u16]> {
+    let is_plain = |&letter: &u16| matches!(letter, 0..=0x2FF | 0x375..=0x37D | 0x37F..=0x386 | 0x388..=0x58F);
+    if letters.iter().all(is_plain) {
+        return Cow::Borrowed(letters);
+    }
+    match String::from_utf16(letters) {
+        Ok(text) => Cow::Owned(composed(loom_strings::canonical(&text).encode_utf16())),
+        Err(_) => Cow::Borrowed(letters),
+    }
 }
 
 fn composition(base: u16, mark: u16) -> Option<u16> {
@@ -570,3 +581,23 @@ const PAIRS: [u16; 3477] = [
     0x1F7C, 0x1FF2, 0x345, 0x1F7D, 0x1FF4, 0x345, 0x1FB6, 0x1FB7, 0x345, 0x1FC6, 0x1FC7, 0x345,
     0x1FF6, 0x1FF7, 0x345, 0x2126, 0x1FFC,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_left_alone_are_already_canonical() {
+        let mut plain = 0;
+        for letter in (0..0xD800).chain(0xE000..=u16::MAX) {
+            let one = [letter];
+            if let Cow::Borrowed(same) = canonical(&one) {
+                let text = String::from_utf16(&one).unwrap();
+                assert_eq!(same, composed(loom_strings::canonical(&text).encode_utf16()), "{letter:#x}");
+                plain += 1;
+            }
+        }
+        assert_eq!(plain, 0x300 + 0x21B - 2);
+        assert_eq!(canonical(&[0xD800, 0x958]), [0xD800, 0x958].as_slice());
+    }
+}

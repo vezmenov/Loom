@@ -1,16 +1,11 @@
 import CLoomBridge
 import LoomBridge
-import LoomSpelling
 import XCTest
 
 final class LoomBridgeTests: XCTestCase {
     private func ask(_ text: String) -> LoomBridgeAnswer {
         let letters = Array(text.utf16)
         return loom_spelling_words(letters, letters.count)
-    }
-
-    private func places(_ text: String) -> [UInt32] {
-        LoomSpellingWord.words(in: text).flatMap { [UInt32($0.range.lowerBound), UInt32($0.range.upperBound)] }
     }
 
     private func isSpace(_ u: UInt16) -> Bool {
@@ -22,6 +17,13 @@ final class LoomBridgeTests: XCTestCase {
         if u < 0x80 { return u | 0x20 >= 0x61 && u | 0x20 <= 0x7A }
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .nonspacingMark, .spacingMark: return true
+        default: return false
+        }
+    }
+
+    private func isLatin(_ u: UInt16) -> Bool {
+        switch u {
+        case 0x41 ... 0x5A, 0x61 ... 0x7A, 0xAA, 0xBA, 0xC0 ... 0xD6, 0xD8 ... 0xF6, 0xF8 ... 0x2AF, 0x1E00 ... 0x1EFF, 0xFB00 ... 0xFB06: return true
         default: return false
         }
     }
@@ -39,7 +41,7 @@ final class LoomBridgeTests: XCTestCase {
         for scalar in known {
             let u = UInt16(scalar.value)
             let letter = isLetter(u, scalar)
-            let latin = LoomSpellingScript(u) == .latin || u >= 0x300 && u <= 0x36F
+            let latin = isLatin(u) || u >= 0x300 && u <= 0x36F
             let joiner = u == 0x27 || u == 0x2019 || u == 0x2D || u == 0x2011 || u == 0xAD || u == 0x200C || u == 0x200D
             let code = u >= 0x30 && u <= 0x39 || u == 0x5F
             if isSpace(u) {
@@ -82,14 +84,14 @@ final class LoomBridgeTests: XCTestCase {
             ("caf\u{65}\u{301} мо\u{438}\u{306} שלום", [0, 5, 6, 10, 11, 15]),
         ]
         for (text, expected) in cases {
-            XCTAssertEqual(places(text), expected, text)
+            XCTAssertEqual(try ask(text).numbers(), expected, text)
         }
         let long = String(repeating: "one два ", count: 20_000)
         let expected = (0 ..< 20_000).flatMap { index -> [UInt32] in
             let at = UInt32(index * 8)
             return [at, at + 3, at + 4, at + 7]
         }
-        XCTAssertEqual(places(long), expected)
+        XCTAssertEqual(try ask(long).numbers(), expected)
     }
 
     func testEveryLetterOfUnicode16IsReadAsInSwift() throws {

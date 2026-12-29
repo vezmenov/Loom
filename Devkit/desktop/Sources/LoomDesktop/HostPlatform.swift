@@ -3,7 +3,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomRenderer
-import LoomSpelling
 import LoomUI
 #if LOOM_PLATFORM_SERVICES
 import HostInput

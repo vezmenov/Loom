@@ -33,12 +33,11 @@ swift build -c release --product loomc
 | `LoomCompiler` | The language; the prelude, libraries and tooling come from the host profile; embedded docs in `Sources/LoomCompiler/Docs` |
 | [`LoomCoreAnimation`](docs/engine/core-animation.md) | Portable Swift layer values, explicit animation tracks and sampling |
 | `LoomCoreAnimationCA` | Core Animation bindings for macOS and iOS |
-| `LoomUI` | `LoomView`, the renderer of macOS, text and controls |
+| `LoomUI` | `LoomView`, the renderer of macOS, text and controls, and on Linux and Windows a spelling check |
 | `LoomRenderer` | Draws the same documents and views on Linux and Windows |
 | `LoomNavigation` | A generic navigation stack of screens |
 | `LoomTools` | Editor, gallery, developer commands, agent tools |
 | `Loom2D`, `Loom3D`, `Loom3DPhysics`, `LoomGame`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
-| `LoomSpelling` | Spelling check and corrections with Hunspell dictionaries, in safe Rust without a C library, or with a spell checker of the system |
 | `LoomModelPayload`, `LoomAudioPayload`, `LoomWireBytes` | Model and audio payload formats with checked decoders |
 | `LoomAssetCore`, `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomAssetClient`, `LoomAssetWire`, `LoomServiceSandbox` | Parsing plugin archives, metadata and signatures in a sandboxed helper process, and the client that checks its replies |
 | `loomc` | The command line: compile, check, test, shot, tree, profile, run, docs, agent tools, fuzz |

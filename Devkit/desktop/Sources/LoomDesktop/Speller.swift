@@ -2,7 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomRenderer
-import LoomSpelling
+import LoomUI
 
 enum Speller {
     static let mostLanguages = 3
@@ -16,7 +16,6 @@ enum Speller {
     }
 
     static func check(_ text: String, environment: [String: String] = ProcessInfo.processInfo.environment, home: URL = FileManager.default.homeDirectoryForCurrentUser, system: SpellingHost? = system) throws -> [String] {
-        guard !LoomSpellingWord.words(in: text).isEmpty else { return [] }
         let folders = folders(environment, home: home), files = dictionaries(in: folders), languages = languages(environment)
         let service = system.map { SystemSpelling($0, turns: .atOnce, environment: environment) }
         var used: [String] = [], broken: [String] = [], served: [LoomSpellingScript] = []
@@ -33,6 +32,7 @@ enum Speller {
             done(made)
         }
         let letters = Array(text.utf16), wrong = checker.misspellings(in: text).map { String(decoding: letters[$0], as: UTF16.self) }
+        if used.isEmpty, served.isEmpty, broken.isEmpty { return [] }
         if !broken.isEmpty { throw Failure("cannot read the dictionary " + broken.joined(separator: ", ")) }
         if service?.hasFailed == true { throw Failure("the spell checker of the system does not answer") }
         used += served.flatMap { service?.languages?.chosen($0) ?? [] }

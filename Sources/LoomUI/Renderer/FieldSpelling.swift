@@ -2,13 +2,9 @@
 import CLoomHost
 import Foundation
 import LoomCore
-import LoomSpelling
 import LoomUI
 
 struct FieldSpelling {
-    static let mostLetters = 4_096
-    static let longestTurn: UInt64 = 4_000_000
-
     var sent: UInt64?
     private(set) var marks: [Range<Int>] = [] { didSet { if marks != oldValue { sent = nil } } }
     private(set) var text = ""
@@ -71,24 +67,10 @@ struct FieldSpelling {
     private mutating func check(_ seen: Range<Int>, typingAt caret: Int?, _ checker: LoomSpellingChecker) {
         let waiting = pending.intersection(IndexSet(integersIn: seen.clamped(to: letters.indices)))
         guard let wanted = waiting.rangeView.first else { return }
-        var range = LoomSpellingWord.surroundings(of: wanted, in: letters)
-        if range.count > Self.mostLetters {
-            let cut = range.lowerBound + Self.mostLetters
-            range = range.lowerBound..<LoomSpellingWord.surroundings(of: cut..<cut, in: letters).upperBound
-        }
-        let words = LoomSpellingWord.words(in: letters, range)
-        let typed = caret.flatMap { LoomSpellingWord.typed(at: $0, in: words) }
-        var found: [Range<Int>] = []
-        let start = DispatchTime.now().uptimeNanoseconds
-        for word in words where word != typed {
-            found += checker.misspellings(among: [word])
-            guard DispatchTime.now().uptimeNanoseconds - start > Self.longestTurn, word.range.upperBound < range.upperBound else { continue }
-            range = range.lowerBound..<word.range.upperBound
-            break
-        }
+        let (range, typed, found) = checker.check(letters, around: wanted, typingAt: caret, inTurns: true)
         pending.remove(integersIn: range)
         let flags = session.classifyResults(found.map { .spelling(NSRange($0)) }, activeCaret: nil, textLength: letters.count).compactMap { Range($0.range) }
-        if let typed { session.skippedRange = NSRange(typed.range) }
+        if let typed { session.skippedRange = NSRange(typed) }
         marks = (marks.filter { !$0.overlaps(range) } + flags).sorted { $0.lowerBound < $1.lowerBound }
     }
 }

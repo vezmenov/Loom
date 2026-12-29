@@ -787,41 +787,6 @@ extern "C" fn loom_mixer_point(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_scan(
-    text: *const u16,
-    length: usize,
-    start: usize,
-    end: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(text, length, |text| spelling::scan(text, start, end))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_surroundings(
-    text: *const u16,
-    length: usize,
-    start: usize,
-    end: usize,
-) -> spelling::LoomSpellingRange {
-    guard(spelling::LoomSpellingRange::REFUSED, || {
-        lend(text, length, |text| {
-            spelling::surroundings(text, start, end)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_finished(text: *const u16, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(text, length, spelling::finished))
-}
-
-crate::border! {
-    fill loom_dictionary_flags = spelling::flags;
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_spelling_open(
     affixes: *const u8,
     affixes_length: usize,
@@ -831,96 +796,6 @@ extern "C" fn loom_spelling_open(
     guard(FAILED_ANSWER, || {
         lend(affixes, affixes_length, |affixes| {
             lend(words, words_length, |words| spelling::open(affixes, words))
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_accepts_one(
-    dictionary: u64,
-    word: *const std::ffi::c_char,
-    length: usize,
-) -> bool {
-    guard(true, || {
-        lend(word, length, |word| spelling::accepts_one(dictionary, word))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_accepts(
-    dictionaries: *const u64,
-    dictionary_count: usize,
-    words: *const u16,
-    words_length: usize,
-    output: *mut u8,
-    output_length: usize,
-) -> u32 {
-    fill_from_two(
-        (dictionaries, dictionary_count),
-        (words, words_length),
-        (output, output_length),
-        spelling::accepts,
-    )
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_misspellings(
-    dictionaries: *const u64,
-    scripts: *const u8,
-    dictionary_count: usize,
-    text: *const u16,
-    text_length: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(dictionaries, dictionary_count, |dictionaries| {
-            lend(scripts, dictionary_count, |scripts| {
-                lend(text, text_length, |text| {
-                    spelling::misspellings(dictionaries, scripts, text)
-                })
-            })
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_suggestions(
-    dictionary: u64,
-    word: *const u16,
-    length: usize,
-    limit: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(word, length, |word| {
-            spelling::suggestions(dictionary, word, limit)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_may_change(
-    word: *const u16,
-    length: usize,
-    starts_sentence: bool,
-) -> bool {
-    guard(false, || {
-        lend(word, length, |word| {
-            spelling::may_change(word, starts_sentence)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_choice(
-    word: *const u16,
-    word_length: usize,
-    candidates: *const u16,
-    candidates_length: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(word, word_length, |word| {
-            lend(candidates, candidates_length, |candidates| {
-                spelling::choice(word, candidates)
-            })
         })
     })
 }
@@ -9421,113 +9296,6 @@ extern "C" fn loom_reel_released(numbers: *mut u64, count: usize) -> usize {
     guard(0, || lend_mut(numbers, count, |numbers| numbers.map(reels::released).unwrap_or_default()))
 }
 
-#[cfg(test)]
-mod spelling_tests {
-    use super::*;
-    use std::ptr::{null, null_mut};
-
-    #[test]
-    fn spelling_c_entry_points_refuse_null_and_round_trip() {
-        let aff = b"SET UTF-8\nTRY aehlorstw\n";
-        let dic = b"2\nhello\nworld\n";
-        assert_eq!(
-            loom_spelling_open(null(), 0, dic.as_ptr(), dic.len()).state,
-            REFUSED
-        );
-        assert_eq!(
-            loom_spelling_open(aff.as_ptr(), aff.len(), null(), 0).state,
-            REFUSED
-        );
-        let opened = loom_spelling_open(aff.as_ptr(), aff.len(), dic.as_ptr(), dic.len());
-        assert_eq!((opened.state, opened.length), (DONE, 2));
-
-        let hello: Vec<std::ffi::c_char> =
-            b"hello".iter().map(|&b| b as std::ffi::c_char).collect();
-        let wrold: Vec<std::ffi::c_char> =
-            b"wrold".iter().map(|&b| b as std::ffi::c_char).collect();
-        assert!(loom_spelling_accepts_one(
-            opened.id,
-            hello.as_ptr(),
-            hello.len()
-        ));
-        assert!(!loom_spelling_accepts_one(
-            opened.id,
-            wrold.as_ptr(),
-            wrold.len()
-        ));
-        assert!(loom_spelling_accepts_one(opened.id, null(), 1));
-
-        let word: Vec<u16> = "wrold".encode_utf16().collect();
-        let ids = [opened.id];
-        let scripts = [0u8];
-        let mut out = [7u8; 1];
-        assert_eq!(
-            loom_spelling_accepts(null(), 1, word.as_ptr(), word.len(), out.as_mut_ptr(), 1),
-            REFUSED
-        );
-        assert_eq!(
-            loom_spelling_accepts(ids.as_ptr(), 1, word.as_ptr(), word.len(), null_mut(), 1),
-            REFUSED
-        );
-        let packed = [
-            5u16,
-            0,
-            b'h' as u16,
-            b'e' as u16,
-            b'l' as u16,
-            b'l' as u16,
-            b'o' as u16,
-        ];
-        assert_eq!(
-            loom_spelling_accepts(
-                ids.as_ptr(),
-                1,
-                packed.as_ptr(),
-                packed.len(),
-                out.as_mut_ptr(),
-                1
-            ),
-            DONE
-        );
-        assert_eq!(out, [1]);
-
-        assert_eq!(
-            loom_spelling_misspellings(null(), scripts.as_ptr(), 1, word.as_ptr(), word.len())
-                .state,
-            REFUSED
-        );
-        assert_eq!(
-            loom_spelling_suggestions(opened.id, null(), 1, 4).state,
-            REFUSED
-        );
-        assert_eq!(loom_spelling_scan(null(), 1, 0, 1).state, REFUSED);
-        assert_eq!(
-            loom_spelling_surroundings(null(), 1, 0, 1),
-            spelling::LoomSpellingRange::REFUSED
-        );
-        assert_eq!(
-            loom_spelling_surroundings(word.as_ptr(), word.len(), 2, 2),
-            spelling::LoomSpellingRange {
-                start: 0,
-                end: 5,
-                ok: true
-            }
-        );
-        assert_eq!(loom_spelling_finished(null(), 1).state, REFUSED);
-        assert!(!loom_spelling_may_change(null(), 1, true));
-        assert!(loom_spelling_may_change(word.as_ptr(), word.len(), false));
-        assert_eq!(
-            loom_spelling_choice(null(), 1, word.as_ptr(), word.len()).state,
-            REFUSED
-        );
-
-        let sug = loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4);
-        assert_eq!(sug.state, DONE);
-        assert!(loom_bridge_free(sug.id));
-        assert!(loom_bridge_free(opened.id));
-    }
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn loom_gltf_components(kind: *const u8, length: usize) -> usize {
     guard(1, || {
@@ -11059,6 +10827,287 @@ mod selection_geometry {
         assert_eq!(parts[3].x, 999.);
     }
 
+}
+
+mod speller {
+    use super::{FAILED_ANSWER, LoomBridgeAnswer, guard, lend, lend_optional, spelling};
+    use spelling::LoomSpellingRange;
+
+    control_calls! {
+        fn loom_spelling_finished(text:*const u16,length:usize) -> LoomSpellingRange = LoomSpellingRange::default(), lend(text, length, spelling::finished);
+        fn loom_spelling_script(tag:*const u8,length:usize) -> u8 = u8::MAX, lend_optional(tag, length, spelling::script);
+        fn loom_spelling_may_change(word:*const u16,length:usize,starts_sentence:bool) -> bool = false,
+            lend(word, length, |word| spelling::may_change(word, starts_sentence));
+        fn loom_spelling_choice(words:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER, lend_optional(words, length, spelling::choice);
+        fn loom_spelling_merged(lists:*const u8,length:usize,limit:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend_optional(lists, length, |lists| spelling::merge(lists, limit));
+        fn loom_typing_languages(letters:*const u16,count:usize,languages:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend(letters, count, |letters| lend_optional(languages, length, |languages| spelling::languages(letters, languages)));
+        fn loom_speller_open(learned:*const u8,length:usize,has_system:bool) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend_optional(learned, length, |learned| spelling::open_speller(learned, has_system));
+        fn loom_speller_load(speller:u64,script:u8,dictionaries:*const u64,count:usize) -> bool = false,
+            lend_optional(dictionaries, count, |dictionaries| spelling::load(speller, script, dictionaries));
+        fn loom_speller_check(speller:u64,text:*const u16,length:usize,start:usize,end:usize,caret:isize,in_turns:bool) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend_optional(text, length, |text| spelling::check(speller, text, start, end, caret, in_turns));
+        fn loom_speller_asked(speller:u64) -> LoomBridgeAnswer = FAILED_ANSWER, spelling::asked(speller);
+        fn loom_speller_take(speller:u64,news:u32,words:*const u8,length:usize) -> bool = false,
+            lend_optional(words, length, |words| spelling::take(speller, news, words));
+        fn loom_speller_ignore(speller:u64,word:*const u16,length:usize) -> bool = false, lend(word, length, |word| spelling::ignore(speller, word));
+        fn loom_speller_learn(speller:u64,word:*const u16,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend(word, length, |word| spelling::learn(speller, word));
+        fn loom_speller_system_word(speller:u64,word:*const u16,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend(word, length, |word| spelling::system_word(speller, word));
+        fn loom_speller_search(speller:u64,word:*const u16,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+            lend(word, length, |word| spelling::search(speller, word));
+        fn loom_speller_found(search:u64,dictionary:usize,limit:usize) -> LoomBridgeAnswer = FAILED_ANSWER, spelling::found(search, dictionary, limit);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::{
+            DONE, REFUSED,
+            border::{loom_bridge_free, loom_spelling_open},
+            find,
+        };
+        use std::{
+            ptr::null,
+            sync::atomic::{AtomicBool, Ordering},
+        };
+
+        fn units(text: &str) -> Vec<u16> {
+            text.encode_utf16().collect()
+        }
+
+        fn opened(affixes: &str, words: &str) -> u64 {
+            let answer = loom_spelling_open(affixes.as_ptr(), affixes.len(), words.as_ptr(), words.len());
+            assert_eq!(answer.state, DONE);
+            answer.id
+        }
+
+        fn taken(answer: LoomBridgeAnswer) -> Vec<u8> {
+            assert_eq!(answer.state, DONE);
+            let kept = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert_eq!((kept.len(), loom_bridge_free(answer.id)), (answer.length, true));
+            kept
+        }
+
+        fn text(answer: LoomBridgeAnswer) -> String {
+            let words = taken(answer);
+            assert!(words.is_empty() || words.ends_with(&[0xFE]));
+            let words = words.split_inclusive(|&byte| byte == 0xFE).map(|word| std::str::from_utf8(&word[..word.len() - 1]).unwrap());
+            words.collect::<Vec<_>>().join("|")
+        }
+
+        fn packed(words: &[&str]) -> Vec<u8> {
+            words.iter().flat_map(|word| word.bytes().chain([0xFE])).collect()
+        }
+
+        fn check(speller: u64, text: &str, caret: isize) -> Vec<u32> {
+            let text = units(text);
+            let answer = taken(loom_speller_check(speller, text.as_ptr(), text.len(), 0, text.len(), caret, false));
+            answer.as_chunks::<4>().0.iter().map(|&bytes| u32::from_le_bytes(bytes)).collect()
+        }
+
+        #[test]
+        fn a_speller_crosses_the_border_whole() {
+            let words = opened("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n", "2\nhello\nworld/S\n");
+            let learned = b"loomy\xFE\xFEloo\nmish\xFE";
+            let speller = loom_speller_open(learned.as_ptr(), learned.len(), false).id;
+            let line = "hello wrold world-wrold привет loomy";
+            assert_eq!(check(speller, line, -1), [0, 36, 0, 0, 0, 2, 0, 2]);
+            assert_eq!(check(speller, line, -1), [0, 36, 0, 0, 0, 0]);
+            assert!(loom_speller_load(speller, 0, [words].as_ptr(), 1));
+            assert!(loom_bridge_free(words));
+            assert_eq!(check(speller, line, -1), [0, 36, 0, 0, 0, 0, 6, 11, 18, 23]);
+            assert_eq!(check(speller, line, 8), [0, 36, 6, 11, 0, 0, 18, 23]);
+            let wrold = units("wrold");
+            let search = loom_speller_search(speller, wrold.as_ptr(), wrold.len());
+            assert_eq!((search.state, search.length), (DONE, 1));
+            assert_eq!(text(loom_speller_found(search.id, 0, 1)), "world");
+            assert_eq!(text(loom_speller_found(search.id, 0, 0)), "");
+            assert_eq!(loom_speller_found(search.id, 1, 1).state, REFUSED);
+            assert_eq!(loom_speller_found(speller, 0, 1).state, REFUSED);
+            assert!(loom_bridge_free(search.id));
+            assert_eq!(text(loom_speller_learn(speller, wrold.as_ptr(), wrold.len())), " wrold");
+            assert_eq!(loom_speller_learn(speller, wrold.as_ptr(), wrold.len()).state, REFUSED);
+            assert_eq!(check(speller, line, -1), [0, 36, 0, 0, 0, 0, 12, 23]);
+            assert!(loom_bridge_free(speller));
+            assert_eq!(loom_speller_check(speller, wrold.as_ptr(), wrold.len(), 0, 5, -1, false).state, REFUSED);
+        }
+
+        #[test]
+        fn a_system_is_asked_and_answers_over_the_border() {
+            let speller = loom_speller_open("".as_ptr(), 0, true).id;
+            assert_eq!(check(speller, "hello wrold привет", -1), [0, 18, 0, 0, 0, 2, 0, 2]);
+            assert!(loom_speller_load(speller, 0, [].as_ptr(), 0) && loom_speller_load(speller, 2, [].as_ptr(), 0));
+            assert_eq!(check(speller, "hello wrold привет", -1), [0, 18, 0, 0, 3, 0]);
+            assert_eq!(text(loom_speller_asked(speller)), "@hello|@wrold|Bпривет");
+            assert_eq!(text(loom_speller_asked(speller)), "");
+            let news = b"hello\xFE\xFFwrold\xFE";
+            assert!(loom_speller_take(speller, 0, news.as_ptr(), news.len()));
+            assert!(!loom_speller_take(speller, 0, news.as_ptr(), news.len()));
+            assert_eq!(check(speller, "hello wrold", -1), [0, 11, 0, 0, 0, 0, 6, 11]);
+            let wrold = units("wrold");
+            assert_eq!(text(loom_speller_system_word(speller, wrold.as_ptr(), 5)), "@wrold");
+            assert!(loom_speller_ignore(speller, wrold.as_ptr(), 5));
+            assert!(!loom_speller_ignore(speller, wrold.as_ptr(), 5));
+            assert_eq!(text(loom_speller_learn(speller, wrold.as_ptr(), 5)), "@wrold");
+            assert!(loom_speller_take(speller, 2, "".as_ptr(), 0));
+            assert!(!loom_speller_take(speller, 1, b"hello\xFE".as_ptr(), 6));
+            assert!(!loom_speller_take(speller, 3, "".as_ptr(), 0));
+            assert!(!loom_speller_take(speller, 0, b"\xC0\xFE".as_ptr(), 2));
+            assert!(loom_bridge_free(speller));
+        }
+
+        #[test]
+        fn null_and_wrong_handles_are_refused() {
+            let words = opened("SET UTF-8\n", "1\npel\n");
+            let speller = loom_speller_open("".as_ptr(), 0, false).id;
+            let wrold = units("wrold");
+            assert_eq!(loom_spelling_open(null(), 0, b"1\na".as_ptr(), 3).state, REFUSED);
+            assert_eq!(loom_spelling_open(b"SET".as_ptr(), 3, null(), 0).state, REFUSED);
+            for learned in [b"\xFF\xFE", b"ab"] {
+                assert_eq!(loom_speller_open(learned.as_ptr(), 2, false).state, REFUSED);
+            }
+            assert_eq!(loom_speller_open(null(), 1, false).state, REFUSED);
+            for (script, id, count) in [(17, words, 1), (u8::MAX, words, 1), (0, speller, 1), (0, u64::MAX, 1), (0, words, 0)] {
+                assert!(!loom_speller_load(speller, script, [id].as_ptr(), count));
+            }
+            assert!(!loom_speller_load(speller, 0, null(), 1));
+            assert!(!loom_speller_load(words, 0, [words].as_ptr(), 1));
+            assert_eq!(loom_speller_check(speller, null(), 1, 0, 1, -1, false).state, REFUSED);
+            assert_eq!(loom_speller_check(words, wrold.as_ptr(), 5, 0, 5, -1, false).state, REFUSED);
+            assert_eq!(loom_speller_asked(words).state, REFUSED);
+            assert!(!loom_speller_take(speller, 2, null(), 1) && !loom_speller_take(words, 2, "".as_ptr(), 0));
+            assert!(!loom_speller_ignore(speller, null(), 1) && !loom_speller_ignore(words, wrold.as_ptr(), 5));
+            assert_eq!(loom_speller_learn(speller, null(), 1).state, REFUSED);
+            assert_eq!(loom_speller_system_word(speller, wrold.as_ptr(), 5).state, REFUSED);
+            assert_eq!(loom_speller_search(speller, null(), 1).state, REFUSED);
+            assert_eq!(loom_speller_search(words, wrold.as_ptr(), 5).state, REFUSED);
+            assert_eq!(loom_spelling_finished(null(), 1), LoomSpellingRange::default());
+            assert_eq!(loom_spelling_script(null(), 1), u8::MAX);
+            assert!(!loom_spelling_may_change(null(), 1, true));
+            assert_eq!(loom_spelling_choice(null(), 1).state, REFUSED);
+            assert_eq!(loom_spelling_choice("".as_ptr(), 0).state, REFUSED);
+            assert_eq!(loom_spelling_merged(null(), 1, 1).state, REFUSED);
+            assert_eq!(loom_typing_languages(null(), 1, "".as_ptr(), 0).state, REFUSED);
+            assert_eq!(loom_typing_languages(wrold.as_ptr(), 5, null(), 1).state, REFUSED);
+            for (start, end) in [(0, 9), (7, 9), (9, 2), (usize::MAX, usize::MAX), (3, 1)] {
+                assert_eq!(loom_speller_check(speller, wrold.as_ptr(), 5, start, end, isize::MIN, true).state, DONE);
+            }
+            assert!(loom_bridge_free(words) && loom_bridge_free(speller));
+        }
+
+        #[test]
+        fn spelling_c_entry_points_refuse_null_and_round_trip() {
+            let (affixes, words) = (b"SET UTF-8\nTRY aehlorstw\n", b"2\nhello\nworld\n");
+            assert_eq!(loom_spelling_open(null(), 0, words.as_ptr(), words.len()).state, REFUSED);
+            assert_eq!(loom_spelling_open(affixes.as_ptr(), affixes.len(), null(), 0).state, REFUSED);
+            let opened = loom_spelling_open(affixes.as_ptr(), affixes.len(), words.as_ptr(), words.len());
+            assert_eq!((opened.state, opened.length), (DONE, 2));
+            let speller = loom_speller_open("".as_ptr(), 0, false).id;
+            assert!(!loom_speller_load(speller, 0, null(), 1));
+            assert!(loom_speller_load(speller, 0, [opened.id].as_ptr(), 1));
+            assert_eq!(check(speller, "hello", -1), [0, 5, 0, 0, 0, 0]);
+            assert_eq!(check(speller, "wrold", -1), [0, 5, 0, 0, 0, 0, 0, 5]);
+            assert_eq!(check(speller, "wrold hello", -1), [0, 11, 0, 0, 0, 0, 0, 5]);
+            assert_eq!(loom_speller_check(speller, null(), 1, 0, 1, -1, false).state, REFUSED);
+            let word = units("wrold");
+            let around = taken(loom_speller_check(speller, word.as_ptr(), word.len(), 2, 2, -1, false));
+            assert_eq!(around[..8], [0, 0, 0, 0, 5, 0, 0, 0]);
+            assert_eq!(loom_spelling_finished(null(), 1), LoomSpellingRange::default());
+            assert!(!loom_spelling_may_change(null(), 1, true));
+            assert!(loom_spelling_may_change(word.as_ptr(), word.len(), false));
+            assert_eq!(loom_spelling_choice(null(), 1).state, REFUSED);
+            assert_eq!(loom_speller_search(speller, null(), 1).state, REFUSED);
+            let search = loom_speller_search(speller, word.as_ptr(), word.len());
+            assert_eq!(search.state, DONE);
+            assert_eq!(text(loom_speller_found(search.id, 0, 4)), "world");
+            assert!(loom_bridge_free(search.id) && loom_bridge_free(speller) && loom_bridge_free(opened.id));
+        }
+
+        #[test]
+        fn dictionary_open_check_and_free_cross_the_border_cleanly() {
+            let (affixes, list) = ("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n", "2\nhello\nworld/S\n");
+            let answer = loom_spelling_open(affixes.as_ptr(), affixes.len(), list.as_ptr(), list.len());
+            assert_eq!((answer.length, answer.state, answer.reason), (2, DONE, 0));
+            let bad = "SET KLINGON\n";
+            assert_eq!(loom_spelling_open(bad.as_ptr(), bad.len(), list.as_ptr(), list.len()).state, REFUSED);
+            let (words, speller) = (answer.id, loom_speller_open("".as_ptr(), 0, false).id);
+            let line = "hello wrold world-wrold привет";
+            assert_eq!(check(speller, line, -1), [0, 30, 0, 0, 0, 2, 0, 2]);
+            for (script, id, count) in [(99, words, 1), (0, speller, 1), (0, u64::MAX, 1), (0, words, 0)] {
+                assert!(!loom_speller_load(speller, script, [id].as_ptr(), count));
+            }
+            assert!(loom_speller_load(speller, 0, [words].as_ptr(), 1));
+            assert_eq!(check(speller, "worlds", -1), [0, 6, 0, 0, 0, 0]);
+            assert_eq!(check(speller, "hello", -1), [0, 5, 0, 0, 0, 0]);
+            assert_eq!(check(speller, "wrold", -1), [0, 5, 0, 0, 0, 0, 0, 5]);
+            assert_eq!(check(speller, line, -1), [0, 30, 0, 0, 0, 0, 6, 11, 18, 23]);
+            let letters = units(line);
+            assert_eq!(loom_speller_check(words, letters.as_ptr(), letters.len(), 0, letters.len(), -1, false).state, REFUSED);
+            assert_eq!(loom_speller_open([0xFF, 0xFE].as_ptr(), 2, false).state, REFUSED);
+            let around = taken(loom_speller_check(speller, letters.as_ptr(), letters.len(), 8, 8, -1, false));
+            assert_eq!(around[..8], [6, 0, 0, 0, 11, 0, 0, 0]);
+            assert!(loom_bridge_free(speller) && loom_bridge_free(words));
+        }
+
+        #[test]
+        fn words_choices_and_languages_cross_the_border() {
+            let line = units("One. Teh ");
+            let found = LoomSpellingRange { start: 5, end: 8, ok: true, starts_sentence: true };
+            assert_eq!(loom_spelling_finished(line.as_ptr(), line.len()), found);
+            assert_eq!(loom_spelling_finished(line.as_ptr(), 8), LoomSpellingRange::default());
+            let teh = units("Teh");
+            assert!(loom_spelling_may_change(teh.as_ptr(), 3, true) && !loom_spelling_may_change(teh.as_ptr(), 3, false));
+            let choice = |words: &[&str]| {
+                let words = packed(words);
+                text(loom_spelling_choice(words.as_ptr(), words.len()))
+            };
+            assert_eq!([choice(&["teh", "tech", "the", "eh"]), choice(&["Teh", "the"]), choice(&["teh"])], ["the", "The", ""]);
+            let lists = [packed(&["a\nb", "", "c"]), packed(&["", "d"]), vec![]].join(&0xFF);
+            assert_eq!(text(loom_spelling_merged(lists.as_ptr(), lists.len(), 3)), "a\nb||d");
+            assert_eq!(loom_spelling_script("ru-RU".as_ptr(), 5), 2);
+            assert_eq!(loom_spelling_script("ja".as_ptr(), 2), u8::MAX);
+            let (letters, languages) = (units("да hello"), packed(&["de-DE", "fr"]));
+            let answer = loom_typing_languages(letters.as_ptr(), letters.len(), languages.as_ptr(), languages.len());
+            assert_eq!(text(answer), "0 de-DE|3 ru|1 de-DE");
+        }
+
+        #[test]
+        fn dictionaries_are_replaced_and_freed_while_other_threads_check() {
+            let speller = loom_speller_open("".as_ptr(), 0, false).id;
+            check(speller, "wrold", -1);
+            let load = |word: &str| {
+                let words = opened("SET UTF-8\nTRY eldorw\n", &format!("1\n{word}\n"));
+                assert!(loom_speller_load(speller, 0, [words].as_ptr(), 1));
+                assert!(loom_bridge_free(words));
+            };
+            load("world");
+            let is_done = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                for _ in 0..3 {
+                    scope.spawn(|| {
+                        let wrold = units("wrold");
+                        while !is_done.load(Ordering::Relaxed) {
+                            let found = check(speller, "world wrold", -1);
+                            assert!(found[6..] == [0, 5] || found[6..] == [6, 11], "{found:?}");
+                            let search = loom_speller_search(speller, wrold.as_ptr(), 5);
+                            let first = text(loom_speller_found(search.id, 0, 1));
+                            assert!(first == "world" || first.is_empty(), "{first}");
+                            assert!(loom_bridge_free(search.id));
+                        }
+                    });
+                }
+                for round in 0..200 {
+                    load(["wrold", "world"][round % 2]);
+                }
+                is_done.store(true, Ordering::Relaxed);
+            });
+            assert!(loom_bridge_free(speller));
+        }
+    }
 }
 
 mod text_checking {

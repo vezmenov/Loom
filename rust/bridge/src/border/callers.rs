@@ -127,37 +127,6 @@ fn radial_frames_fit_their_struct_and_take_any_time() {
     }
 }
 
-#[test]
-fn dictionary_open_check_and_free_cross_the_border_cleanly() {
-    let affixes = "SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".as_bytes();
-    let list = "2\nhello\nworld/S\n".as_bytes();
-    let opened = loom_spelling_open(affixes.as_ptr(), affixes.len(), list.as_ptr(), list.len());
-    assert_eq!((opened.length, opened.state, opened.reason), (2, DONE, 0));
-    let bad = "SET KLINGON\n".as_bytes();
-    assert!(is_refused(loom_spelling_open(bad.as_ptr(), bad.len(), list.as_ptr(), list.len())));
-    assert!(loom_spelling_accepts_one(opened.id, c"worlds".as_ptr(), 6));
-    assert!(!loom_spelling_accepts_one(opened.id, c"wrold".as_ptr(), 5));
-    let (ids, scripts) = ([opened.id], [0u8]);
-    let text = "hello wrold world-wrold привет".encode_utf16().collect::<Vec<u16>>();
-    let raw = read(loom_spelling_misspellings(ids.as_ptr(), scripts.as_ptr(), 1, text.as_ptr(), text.len()));
-    assert_eq!(raw[..3], [2, 0, 2]);
-    assert_eq!(whole_words(&raw[3..]), [6, 11, 18, 23]);
-    let bad_script = [99u8];
-    assert!(is_refused(loom_spelling_misspellings(ids.as_ptr(), bad_script.as_ptr(), 1, text.as_ptr(), text.len())));
-    let truncated = [5u16, 0, 0x61];
-    let mut output = [0u8];
-    assert_eq!(loom_spelling_accepts(ids.as_ptr(), 1, truncated.as_ptr(), truncated.len(), output.as_mut_ptr(), output.len()), REFUSED);
-    let packed = [5u16, 0, 0x68, 0x65, 0x6C, 0x6C, 0x6F];
-    let mut wrong_length = [0u8, 0];
-    assert_eq!(loom_spelling_accepts(ids.as_ptr(), 1, packed.as_ptr(), packed.len(), wrong_length.as_mut_ptr(), wrong_length.len()), REFUSED);
-    assert_eq!(loom_spelling_accepts(ids.as_ptr(), 1, packed.as_ptr(), packed.len(), output.as_mut_ptr(), output.len()), DONE);
-    assert_eq!(output, [1]);
-    let around = loom_spelling_surroundings(text.as_ptr(), text.len(), 8, 8);
-    assert!(around.ok);
-    assert_eq!(around.start..around.end, 6..11);
-    assert!(loom_bridge_free(opened.id));
-}
-
 fn frame(size: f32, cell: f32, max_cells: i64) -> LoomNavFrame {
     LoomNavFrame { origin_x: 0.0, origin_z: 0.0, size_x: size, size_z: size, cell, max_cells, shape_cells: 1024, columns: 0, rows: 0, state: 0 }
 }

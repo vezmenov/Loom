@@ -57,11 +57,11 @@ let package = Package(
         .target(name: "WindowsClipboard", dependencies: [cHost]),
         .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: secondTestLink),
         .testTarget(name: "SurfaceLifecycleTests", dependencies: [cHost], linkerSettings: secondTestLink),
-        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", cHost, renderer, documentHost, .product(name: "LoomTools", package: "Loom"), .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom")], exclude: ["CheckScreens"], swiftSettings: capture + portable, linkerSettings: hostLink),
+        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", cHost, renderer, documentHost, .product(name: "LoomTools", package: "Loom"), .product(name: "LoomWireBytes", package: "Loom")], exclude: ["CheckScreens"], swiftSettings: capture + portable, linkerSettings: hostLink),
         .executableTarget(name: "LoomDesktopMain", dependencies: ["LoomDesktop"], linkerSettings: rpaths),
         .target(
             name: "LoomDesktop",
-            dependencies: [cHost, renderer, documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom"), .product(name: "LoomAudioPayload", package: "Loom"), .product(name: "LoomSpelling", package: "Loom"), .product(name: "Loom3D", package: "Loom")] + measures,
+            dependencies: [cHost, renderer, documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom"), .product(name: "LoomAudioPayload", package: "Loom"), .product(name: "Loom3D", package: "Loom")] + measures,
             swiftSettings: capture + portable,
             linkerSettings: androidLibrary.map { [.unsafeFlags(["-L", $0]), .linkedLibrary("loomhost")] } ?? hostLibrary
         ),

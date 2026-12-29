@@ -2,7 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomRenderer
-import LoomSpelling
+import LoomUI
 
 struct SpellingHost {
     var preferred: () -> [String]

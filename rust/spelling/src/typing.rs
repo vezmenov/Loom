@@ -34,6 +34,32 @@ pub struct Substitution<'a> {
     pub replacement: &'a [u16],
 }
 
+pub fn quote_languages<'a>(letters: &[u16], languages: &[&'a str]) -> Vec<(Option<Script>, &'a str)> {
+    let mut found = vec![(None, languages.first().copied().unwrap_or("en"))];
+    for script in letters.iter().filter_map(|&letter| Script::of(letter)) {
+        if found.iter().all(|entry| entry.0 != Some(script)) {
+            let own = languages.iter().copied().find(|language| Script::of_tag(language) == Some(script));
+            found.push((Some(script), own.unwrap_or(usual_language(script))));
+        }
+    }
+    found
+}
+
+fn usual_language(script: Script) -> &'static str {
+    match script {
+        Script::Cyrillic => "ru",
+        Script::Greek => "el",
+        Script::Armenian => "hy",
+        Script::Hebrew => "he",
+        Script::Arabic => "ar",
+        Script::Georgian => "ka",
+        Script::Hangul => "ko",
+        Script::Devanagari => "hi",
+        Script::Bengali => "bn",
+        _ => "en",
+    }
+}
+
 pub fn dashes(letters: &[u16]) -> Vec<Substitution<'static>> {
     let mut found = Vec::new();
     for (location, part) in letters.windows(4).enumerate() {

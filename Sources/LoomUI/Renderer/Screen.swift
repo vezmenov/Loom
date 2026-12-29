@@ -13,7 +13,6 @@ import LoomUI
 #endif
 #if LOOM_PORTABLE
 import LoomAudio
-import LoomSpelling
 @_spi(LoomDesktop) import LoomUI
 #endif
 

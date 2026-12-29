@@ -1,15 +1,20 @@
-@testable import LoomSpelling
+#if LOOM_PORTABLE
+import LoomUI
 import XCTest
 
-final class Service: LoomSpellingService {
+private final class Service: LoomSpellingService {
     var onNews: ((LoomSpellingNews) -> Void)?
     var asked: [String] = []
     var searched: [String] = []
     var guesses: [String]?
     var learned: [String] = []
     var keeps = true
+    var forgets = false
 
-    func check(_ word: String, _ script: LoomSpellingScript) { asked.append(word) }
+    func check(_ word: String, _ script: LoomSpellingScript) {
+        asked.append(word)
+        if forgets { onNews?(.changed) }
+    }
 
     func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) {
         searched.append(word)
@@ -114,6 +119,21 @@ final class SpellingServiceTests: XCTestCase {
         XCTAssertEqual(service.asked, ["hello", "wrold"])
     }
 
+    func testAServiceThatForgetsEveryAnswerAtOnceDoesNotHoldTheCheck() {
+        service.forgets = true
+        XCTAssertEqual(checker.misspellings(in: "hello wrold"), [])
+        XCTAssertEqual(Set(service.asked), ["hello", "wrold"])
+    }
+
+    func testWordsWithLineBreaksStayWhole() {
+        let checker = checker(learned: ["foo\nbar"])
+        checker.learn("12\n34")
+        XCTAssertEqual(kept, ["12\n34"])
+        _ = checker.misspellings(in: "foo bar")
+        XCTAssertEqual(service.asked, ["foo", "bar"])
+        XCTAssertEqual(LoomSpellingChecker.merged([["a\nb", ""], ["cafe\u{301}", "caf\u{E9}"]], limit: 8), ["a\nb", "cafe\u{301}", ""])
+    }
+
     func testAScriptWithADictionaryNeverReachesTheService() {
         _ = checker.misspellings(in: "γεια hello")
         _ = checker.misspellings(in: "γεια")
@@ -155,26 +175,25 @@ final class SpellingServiceTests: XCTestCase {
         XCTAssertEqual(checker.revision, 0)
     }
 
-    func testAnswersHaveALimit() {
-        var answers = SpellingAnswers()
-        let words = (0 ..< SpellingAnswers.mostRight).map { "r\($0)" }
-        XCTAssertFalse(answers.take(.checked(right: words, wrong: [])))
-        XCTAssertFalse(answers.needs("r0"))
-        XCTAssertFalse(answers.take(.checked(right: words.map { "a" + $0 }, wrong: [])))
-        XCTAssertFalse(answers.needs("r5"))
-        _ = answers.take(.checked(right: words.map { "b" + $0 }, wrong: []))
-        XCTAssertTrue(answers.needs("r7"))
-        XCTAssertFalse(answers.needs("r7"))
-        XCTAssertFalse(answers.needs("br7"))
-        XCTAssertTrue(answers.take(.checked(right: [], wrong: words)))
-        XCTAssertFalse(answers.take(.checked(right: [], wrong: ["more"])))
-        XCTAssertFalse(answers.wrong.contains("more"))
-        XCTAssertEqual(answers.wrong.count, SpellingAnswers.mostWrong)
+    func testTheCheckerAsksItsDictionariesAndItsService() throws {
+        let english = try SpellingSamples.english(), service = Service()
+        service.guesses = ["world"]
+        let own = LoomSpellingChecker { _, done in done([english]) }, served = LoomSpellingChecker(service: service) { _, done in done([]) }
+        for checker in [own, served] {
+            var answers: [String?] = []
+            _ = checker.misspellings(in: "wrold")
+            checker.correction(for: "wrold", startsSentence: false) { answers.append($0) }
+            checker.correction(for: "Wrold", startsSentence: true) { answers.append($0) }
+            checker.correction(for: "Wrold", startsSentence: false) { answers.append($0) }
+            XCTAssertEqual(answers, ["world", "World", nil])
+        }
+        XCTAssertEqual(service.searched, ["wrold", "Wrold"])
     }
 
     func testTheScriptOfATag() {
         let tags: [String: LoomSpellingScript?] = ["ru-RU": .cyrillic, "sr-Latn-RS": .latin, "sr_Cyrl_BA": .cyrillic, "sr": .cyrillic, "uz-Cyrl-UZ": .cyrillic, "pa-Arab-PK": .arabic, "en": .latin,
-                                                   "de_DE": .latin, "ja-JP": nil, "mn-Mong-CN": nil, "": nil, "-": nil]
+                                                   "de_DE": .latin, "ja-JP": nil, "mn-Mong-CN": nil, "th": nil, "": nil, "-": nil]
         for (tag, script) in tags { XCTAssertEqual(LoomSpellingScript(tag: tag), script, tag) }
     }
 }
+#endif

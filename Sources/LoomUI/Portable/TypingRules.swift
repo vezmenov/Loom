@@ -2,7 +2,6 @@
 import CLoomBridge
 import Foundation
 import LoomBridge
-import LoomSpelling
 
 struct LoomQuoteMarks: Equatable {
     let open: String
@@ -29,11 +28,13 @@ enum LoomTypingRules {
         guard kinds.contains(.quote) || kinds.contains(.dash) else { return [] }
         let start = text.paragraphRange(for: NSRange(location: range.location, length: 0)).location
         let letters = Array(text.substring(with: NSRange(location: start, length: NSMaxRange(range) - start)).utf16)
-        let scripts: [LoomSpellingScript?] = kinds.contains(.quote) ? [nil] + Array(Set(letters.compactMap { LoomSpellingScript($0) })) : []
-        let marks = scripts.flatMap { script -> [UInt16] in
-            let marks = LoomQuoteMarks(language: language(of: script, languages))
-            let code = script.flatMap { LoomSpellingScript.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
-            return [UInt16(code)] + [marks.open, marks.close, marks.innerOpen, marks.innerClose].flatMap { [UInt16(clamping: $0.utf16.count)] + $0.utf16 }
+        let names: [UInt8] = languages.flatMap { Array($0.utf8) + [0xFE] }
+        let used = kinds.contains(.quote) ? (try? loom_typing_languages(letters, letters.count, names, names.count).bytes()) ?? [] : []
+        let marks = used.split(separator: 0xFE).flatMap { row -> [UInt16] in
+            let row = String(decoding: row, as: UTF8.self).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+            guard row.count == 2, let code = UInt16(row[0]) else { return [] }
+            let marks = LoomQuoteMarks(language: String(row[1]))
+            return [code] + [marks.open, marks.close, marks.innerOpen, marks.innerClose].flatMap { [UInt16(clamping: $0.utf16.count)] + $0.utf16 }
         }
         let answer = loom_typing_substitutions(letters, letters.count, range.location - start, kinds.contains(.quote), kinds.contains(.dash), marks, marks.count)
         let rows = (try? answer.numbers())?.map { Int($0) } ?? []
@@ -44,23 +45,6 @@ enum LoomTypingRules {
             at = end
         }
         return found
-    }
-
-    static func language(of script: LoomSpellingScript?, _ languages: [String]) -> String {
-        guard let script else { return languages.first ?? "en" }
-        if let own = languages.first(where: { LoomSpellingScript(tag: $0) == script }) { return own }
-        switch script {
-        case .cyrillic: return "ru"
-        case .greek: return "el"
-        case .armenian: return "hy"
-        case .hebrew: return "he"
-        case .arabic: return "ar"
-        case .georgian: return "ka"
-        case .hangul: return "ko"
-        case .devanagari: return "hi"
-        case .bengali: return "bn"
-        default: return "en"
-        }
     }
 }
 #endif

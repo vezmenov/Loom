@@ -2,7 +2,7 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-import LoomSpelling
+import LoomUI
 import XCTest
 
 final class FieldSpellingTests: DesktopTextTestCase {
@@ -310,7 +310,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
             let (screen, field) = try open()
             screen.paste(String(repeating: part, count: 40))
             draw(screen)
-            let e = try XCTUnwrap(field.element), words = LoomSpellingWord.words(in: Array(field.edit.text.utf16), 0..<field.edit.length).map(\.range)
+            let e = try XCTUnwrap(field.element), letters = Array(field.edit.text.utf16), words = letters.indices.split { letters[$0] == 0x20 }.map { $0.startIndex..<$0.endIndex }
             XCTAssertGreaterThan(words.count, 70)
             var shown = 0
             for scroll in stride(from: 0.0, through: FieldLayout(e, screen.type, field: field, texts: screen.painter.texts).overflow, by: 7) {

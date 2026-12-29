@@ -18,6 +18,7 @@ LoomCheckingDots loom_checking_dots(double line_min_y, double line_max_y, double
 uint32_t loom_typing_kinds(bool quote, bool separator, bool quotes, bool dashes, bool corrections, bool replacements);
 size_t loom_typing_plan(const intptr_t *_Nonnull rows, size_t count, intptr_t caret, intptr_t typed, size_t *_Nonnull order);
 intptr_t loom_typing_caret(intptr_t caret, const intptr_t *_Nonnull rows, size_t count, intptr_t length);
+LoomBridgeAnswer loom_typing_languages(const uint16_t *_Nonnull letters, size_t count, const uint8_t *_Nonnull languages, size_t length);
 LoomBridgeAnswer loom_typing_substitutions(const uint16_t *_Nonnull letters, size_t count, size_t shift, bool quotes, bool dashes,
                                            const uint16_t *_Nonnull marks, size_t marks_count);
 

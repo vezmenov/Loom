@@ -31,7 +31,6 @@ SWIFT_MODULES = (
     "LoomNavigation",
     "LoomPortableSIMD",
     "LoomSIMD",
-    "LoomSpelling",
     "LoomUI",
     "LoomWireBytes",
 )

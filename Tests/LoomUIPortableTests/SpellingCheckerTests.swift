@@ -1,9 +1,26 @@
-@testable import LoomSpelling
+#if LOOM_PORTABLE
+import LoomUI
 import XCTest
 
-final class SpellingCheckerTests: XCTestCase {
-    private func texts(_ text: String) -> [String] { LoomSpellingWord.words(in: text).map(\.text) }
+enum SpellingSamples {
+    static func dictionary(_ affixes: String, _ words: String) throws -> LoomSpellingDictionary {
+        try XCTUnwrap(LoomSpellingDictionary(affixes: Array(affixes.utf8), words: Array(words.utf8)))
+    }
 
+    static func english() throws -> LoomSpellingDictionary { try dictionary("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz'\n", "3\nhello\nworld\ncafé\n") }
+
+    static func russian() throws -> LoomSpellingDictionary { try dictionary("SET UTF-8\nTRY оаитенрсвйлпкьыяудмзшбчгщюжцёхфэъ\n", "6\nмашина\nлампа\nпривет\nкто\nто\nпо-русски\n") }
+}
+
+private extension LoomSpellingChecker {
+    func suggestions(for word: String, limit: Int = 8) -> [String] {
+        var found: [String] = []
+        suggestions(for: word, limit: limit) { found = $0 }
+        return found
+    }
+}
+
+final class SpellingCheckerTests: XCTestCase {
     private func checker(learned: [String] = [], keep: @escaping (String) -> Void = { _ in }) throws -> LoomSpellingChecker {
         let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
         return LoomSpellingChecker(learned: learned, keep: keep) { script, done in
@@ -18,17 +35,6 @@ final class SpellingCheckerTests: XCTestCase {
     private func marked(_ checker: LoomSpellingChecker, _ text: String) -> [String] {
         let units = Array(text.utf16)
         return checker.misspellings(in: text).map { String(decoding: units[$0], as: UTF16.self) }
-    }
-
-    func testWordsOfAText() {
-        XCTAssertEqual(texts("Hello, world! It's 5pm (well-known) x"), ["Hello", "world", "It's", "well-known"])
-        XCTAssertEqual(texts("слово.Другое и т.д. «кавычки»"), ["слово", "Другое", "кавычки"])
-        XCTAssertEqual(LoomSpellingWord.words(in: "👍🏽 привет").map(\.range), [5..<11])
-    }
-
-    func testAddressesNamesAndCodeAreNoWords() {
-        XCTAssertEqual(texts("see https://telegrm.org/blgo www.exmaple.com me@exmaple.com @durvo #hashtga /strat a\\b file_nmae sha256 v2ray USB"), ["see"])
-        XCTAssertEqual(texts("and/or iPhoneом"), ["and", "or"])
     }
 
     func testMarksCoverOnlyTheWrongPart() throws {
@@ -61,7 +67,6 @@ final class SpellingCheckerTests: XCTestCase {
             (hebrew, "הגדררות\"שלום2\" abcב\"הגדררות\"", ["הגדררות", "הגדררות"], "הגדרות"),
             (hebrew, "מנכ\"ק", ["מנכ"], nil),
         ]
-        XCTAssertEqual(texts("pel\"lícula pel·pel"), ["pel", "lícula", "pel", "pel"])
         for (dictionary, text, wrong, first) in table {
             let checker = LoomSpellingChecker { _, done in done([dictionary]) }
             XCTAssertEqual(marked(checker, text), wrong, text)
@@ -73,7 +78,7 @@ final class SpellingCheckerTests: XCTestCase {
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\nTRY ·\n", "1\npel\n")
         let checker = LoomSpellingChecker { _, done in done([dictionary]) }
         let text = "👍🏽 pel·licula-pelk"
-        XCTAssertEqual(checker.misspellings(among: LoomSpellingWord.words(in: text)), [5..<15, 16..<20])
+        XCTAssertEqual(checker.misspellings(in: text), [5..<15, 16..<20])
         checker.learn("pel·licula")
         XCTAssertEqual(marked(checker, text), ["pelk"])
         checker.ignore("pelk")
@@ -84,15 +89,8 @@ final class SpellingCheckerTests: XCTestCase {
         let checker = try checker()
         XCTAssertEqual(marked(checker, "hel\u{AD}lo кто\u{2011}то по\u{2011}русски"), [])
         XCTAssertEqual(marked(checker, "hello caf\u{65}\u{301}"), [])
-        XCTAssertEqual(LoomSpellingWord.words(in: "мо\u{438}\u{306} дом").map(\.text), ["мой", "дом"])
-        XCTAssertEqual(LoomSpellingWord.words(in: "мо\u{438}\u{306} дом").map(\.range), [0..<4, 5..<8])
         XCTAssertEqual(marked(checker, "машина\u{2011}лап\u{AD}ма"), ["лап\u{AD}ма"])
         XCTAssertEqual(checker.suggestions(for: "лап\u{AD}ма").first, "лампа")
-    }
-
-    func testScriptsWithoutSpacesAreLeftOut() {
-        XCTAssertEqual(LoomSpellingWord.words(in: "สวัสดีครับ 你好 こんにちは"), [])
-        XCTAssertNil(LoomSpellingScript(language: "th"))
     }
 
     func testAScriptWithoutADictionaryIsNotChecked() throws {
@@ -137,30 +135,17 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(checker.revision, revision + 2)
     }
 
-    func testPathsAndLongTextWithoutSpacesAreNoWords() {
-        XCTAssertEqual(texts("~/wrold ./wrold ../wrold /wrold this/that"), ["this", "that"])
-        let short = String(repeating: "wrold,", count: 42), long = String(repeating: "wrold,", count: 43)
-        XCTAssertEqual(texts(short + " hello " + long).count, 43)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 5_000..<5_000, in: Array(repeating: 0x61, count: 10_000)), 4_743..<5_257)
-    }
-
-    func testAPartOfATextIsReadAsInTheWhole() {
-        let letters = Array("one two-three, @four five".utf16)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 6..<6, in: letters), 4..<14)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 3..<4, in: letters), 0..<14)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 90..<99, in: letters), 21..<25)
-        XCTAssertEqual(LoomSpellingWord.words(in: letters, 4..<20).map(\.range), [4..<13])
-    }
-
     func testLongTextChecksWholeTextAndMatchesWordByWord() throws {
         let checker = try checker()
         let chunk = "hello wrold машина-лапма привет мошина "
         let long = String(repeating: chunk, count: 400)
         let whole = checker.misspellings(in: long)
-        let among = checker.misspellings(among: LoomSpellingWord.words(in: long))
+        let letters = Array(long.utf16)
+        let among = letters.indices.split { letters[$0] == 0x20 }.flatMap { checker.check(letters, around: $0.startIndex..<$0.endIndex).wrong }
         XCTAssertEqual(whole.count, 1_200)
         XCTAssertEqual(whole, among)
         checker.learn("wrold")
         XCTAssertEqual(checker.misspellings(in: long).count, 800)
     }
 }
+#endif

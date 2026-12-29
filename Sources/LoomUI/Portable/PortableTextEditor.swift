@@ -2,7 +2,6 @@
 import Foundation
 import LoomCore
 import LoomNavigation
-import LoomSpelling
 
 public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public static var copiesText: (String) -> Bool = { _ in false }

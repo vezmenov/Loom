@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomSpelling
+import LoomUI
 import XCTest
 
 private final class Fake {

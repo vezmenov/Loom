@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MOST_LETTERS: usize = 4096;
-const LONGEST_TURN: Duration = Duration::from_millis(4);
+pub(crate) const MOST_LETTERS: usize = 4096;
+pub(crate) const LONGEST_TURN: Duration = Duration::from_millis(4);
 
 pub struct Edited<'a> {
     pub letters: &'a [u16],
@@ -149,33 +149,57 @@ impl FieldSpelling {
         }
     }
 
-    fn check(&mut self, seen: Range<usize>, caret: Option<usize>, mut check: impl FnMut(&Word, &mut Vec<Range<usize>>)) {
+    fn check(&mut self, seen: Range<usize>, caret: Option<usize>, check: impl FnMut(&Word, &mut Vec<Range<usize>>)) {
         let Some(wanted) = self.pending.first_in(seen) else { return };
-        let mut range = surroundings(&self.letters, wanted);
-        if range.len() > MOST_LETTERS {
-            let cut = range.start + MOST_LETTERS;
-            range.end = surroundings(&self.letters, cut..cut).end;
-        }
-        let words = words(&self.letters, range.clone());
-        let typed = caret.and_then(|caret| words.iter().position(|word| word.range.start <= caret && caret <= word.range.end));
-        let (mut found, began) = (Vec::new(), Instant::now());
-        for (index, word) in words.iter().enumerate() {
-            if Some(index) == typed {
-                continue;
-            }
-            check(word, &mut found);
-            if began.elapsed() > self.longest_turn && word.range.end < range.end {
-                range.end = word.range.end;
-                break;
-            }
-        }
+        let turn = Turn::new(&self.letters, wanted, MOST_LETTERS, caret);
+        let (range, mut found) = turn.check(self.longest_turn, check);
         self.pending.remove(range.clone());
-        if let Some(typed) = typed {
-            self.skipped = Some(words[typed].range.clone());
+        if let Some(typed) = turn.typed() {
+            self.skipped = Some(typed);
         }
         self.marks.retain(|mark| mark.end <= range.start || range.end <= mark.start);
         self.marks.append(&mut found);
         self.marks.sort_by_key(|mark| mark.start);
+    }
+}
+
+pub(crate) struct Turn {
+    pub(crate) range: Range<usize>,
+    words: Vec<Word>,
+    typed: Option<usize>,
+}
+
+impl Turn {
+    pub(crate) fn new(letters: &[u16], wanted: Range<usize>, most_letters: usize, caret: Option<usize>) -> Self {
+        let mut range = surroundings(letters, wanted);
+        if range.len() > most_letters {
+            let cut = range.start + most_letters;
+            range.end = surroundings(letters, cut..cut).end;
+        }
+        let words = words(letters, range.clone());
+        let typed = caret.and_then(|caret| words.iter().position(|word| word.range.start <= caret && caret <= word.range.end));
+        Self { range, words, typed }
+    }
+
+    pub(crate) fn typed(&self) -> Option<Range<usize>> {
+        self.typed.map(|typed| self.words[typed].range.clone())
+    }
+
+    pub(crate) fn words(&self) -> impl Iterator<Item = &Word> {
+        self.words.iter().enumerate().filter(|(index, _)| Some(*index) != self.typed).map(|(_, word)| word)
+    }
+
+    pub(crate) fn check<'a>(&'a self, longest_turn: Duration, mut check: impl FnMut(&'a Word, &mut Vec<Range<usize>>)) -> (Range<usize>, Vec<Range<usize>>) {
+        let (mut found, mut began, mut range) = (Vec::new(), None, self.range.clone());
+        for word in self.words() {
+            let began: &mut Instant = began.get_or_insert_with(Instant::now);
+            check(word, &mut found);
+            if longest_turn < Duration::MAX && began.elapsed() > longest_turn && word.range.end < range.end {
+                range.end = word.range.end;
+                break;
+            }
+        }
+        (range, found)
     }
 }
 

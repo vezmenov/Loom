@@ -172,3 +172,29 @@ fn broken_utf16_does_not_panic_in_text_helpers() {
     assert_eq!(surroundings(&units, 0..1), 0..3);
     assert_eq!(finished(&units), None);
 }
+
+#[test]
+fn texts_with_addresses_names_code_paths_and_scripts_without_spaces() {
+    let long = "wrold,".repeat(43);
+    let table: [(&str, &[&str]); 9] = [
+        ("Hello, world! It's 5pm (well-known) x", &["Hello", "world", "It's", "well-known"]),
+        ("слово.Другое и т.д. «кавычки»", &["слово", "Другое", "кавычки"]),
+        ("see https://telegrm.org/blgo www.exmaple.com me@exmaple.com @durvo #hashtga /strat a\\b file_nmae sha256 v2ray USB", &["see"]),
+        ("and/or iPhoneом", &["and", "or"]),
+        ("pel\"lícula pel·pel", &["pel", "lícula", "pel", "pel"]),
+        ("мо\u{438}\u{306} дом", &["мой", "дом"]),
+        ("สวัสดีครับ 你好 こんにちは", &[]),
+        ("~/wrold ./wrold ../wrold /wrold this/that", &["this", "that"]),
+        (&long, &[]),
+    ];
+    for (text, wanted) in table {
+        assert_eq!(texts(text), wanted, "{text}");
+    }
+    assert_eq!(texts(&format!("{} hello {long}", "wrold,".repeat(42))).len(), 43);
+    let places = |text: &str| -> Vec<_> {
+        let letters: Vec<u16> = text.encode_utf16().collect();
+        words(&letters, 0..letters.len()).into_iter().map(|word| word.range).collect()
+    };
+    assert_eq!(places("👍🏽 привет"), [5..11]);
+    assert_eq!(places("мо\u{438}\u{306} дом"), [0..4, 5..8]);
+}

@@ -1,6 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomSpelling
+import LoomUI
 import XCTest
 
 final class SpellerTests: XCTestCase {

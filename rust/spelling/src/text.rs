@@ -27,6 +27,63 @@ pub enum Script {
 }
 
 impl Script {
+    pub const ALL: [Self; 17] = [
+        Self::Latin,
+        Self::Greek,
+        Self::Cyrillic,
+        Self::Armenian,
+        Self::Hebrew,
+        Self::Arabic,
+        Self::Devanagari,
+        Self::Bengali,
+        Self::Gurmukhi,
+        Self::Gujarati,
+        Self::Tamil,
+        Self::Telugu,
+        Self::Kannada,
+        Self::Malayalam,
+        Self::Sinhala,
+        Self::Georgian,
+        Self::Hangul,
+    ];
+
+    pub fn of_tag(tag: &str) -> Option<Self> {
+        let tag = tag.to_lowercase();
+        let parts: Vec<_> = tag.split(['-', '_']).filter(|part| !part.is_empty()).collect();
+        let has = |script| parts.contains(&script);
+        match *parts.first()? {
+            _ if has("latn") || has("latin") => Some(Self::Latin),
+            _ if has("cyrl") => Some(Self::Cyrillic),
+            _ if has("arab") => Some(Self::Arabic),
+            _ if has("mong") => None,
+            language => Self::of_language(language),
+        }
+    }
+
+    fn of_language(language: &str) -> Option<Self> {
+        Some(match language {
+            "el" => Self::Greek,
+            "ru" | "uk" | "be" | "bg" | "mk" | "sr" | "kk" | "ky" | "tg" | "tt" | "mn" | "ba" | "cv" | "os" | "sah" | "rue"
+            | "ce" | "kv" | "udm" => Self::Cyrillic,
+            "hy" => Self::Armenian,
+            "he" | "iw" | "yi" => Self::Hebrew,
+            "ar" | "fa" | "ur" | "ug" | "ps" | "ckb" | "sd" => Self::Arabic,
+            "hi" | "mr" | "ne" | "sa" | "bho" | "mai" => Self::Devanagari,
+            "bn" | "as" => Self::Bengali,
+            "pa" => Self::Gurmukhi,
+            "gu" => Self::Gujarati,
+            "ta" => Self::Tamil,
+            "te" => Self::Telugu,
+            "kn" => Self::Kannada,
+            "ml" => Self::Malayalam,
+            "si" => Self::Sinhala,
+            "ka" => Self::Georgian,
+            "ko" => Self::Hangul,
+            "th" | "lo" | "km" | "my" | "bo" | "ja" | "zh" => return None,
+            _ => Self::Latin,
+        })
+    }
+
     pub fn of(letter: u16) -> Option<Self> {
         Some(match letter {
             0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA => Self::Latin,
@@ -69,6 +126,19 @@ enum Joined {
     Suffixes(Box<[Word]>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MiddleDot {
+    Splits,
+    Joins,
+    Asked,
+}
+
+impl From<bool> for MiddleDot {
+    fn from(joins: bool) -> Self {
+        if joins { Self::Joins } else { Self::Splits }
+    }
+}
+
 impl Dictionary {
     pub fn uses_middle_dot(&self) -> bool {
         self.rules.tried.contains(&MIDDLE_DOT)
@@ -84,10 +154,10 @@ impl Word {
         }
     }
 
-    pub fn misspellings<'a>(
+    pub fn misspellings<'a, D: Into<MiddleDot>>(
         &'a self,
         ranges: &mut Vec<Range<usize>>,
-        uses_middle_dot: impl FnOnce() -> bool,
+        middle_dot: impl FnOnce() -> D,
         mut accepts: impl FnMut(&'a Word) -> bool,
     ) {
         if self.joined.is_none() {
@@ -100,8 +170,8 @@ impl Word {
         if ranges.len() == start {
             return;
         }
-        let dotted = self.letters.contains(&MIDDLE_DOT);
-        if dotted && !uses_middle_dot() {
+        let dot = self.letters.contains(&MIDDLE_DOT).then(|| middle_dot().into());
+        if dot == Some(MiddleDot::Splits) {
             return;
         }
         if accepts(self) {
@@ -116,7 +186,7 @@ impl Word {
                 continue;
             }
             let right = accepts(whole);
-            if right || dotted {
+            if right || dot == Some(MiddleDot::Joins) {
                 wrong.retain(|r| !overlaps(r));
                 if !right {
                     wrong.push(whole.range.clone());
@@ -456,7 +526,7 @@ mod tests {
         for word in words(&text, 0..text.len()) {
             word.misspellings(
                 &mut wrong,
-                || panic!("no dot to check"),
+                || -> bool { panic!("no dot to check") },
                 |part| {
                     let text = String::from_utf16_lossy(&part.letters);
                     let right = matches!(text.as_str(), "pel" | "lícula" | "מנכ\"ל" | "ג'ירפה");
