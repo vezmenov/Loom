@@ -516,6 +516,9 @@ impl Typing {
                 let edit = &mut self.editor.edit;
                 match marked {
                     Some([start, end]) => edit.mark_range(range, text, Some(start..end)),
+                    None if text.is_empty() && !secure && edit.marked() == range
+                        && edit.preedit_replaces_selection()
+                        && !(self.is_search && from == 0 && to == edit.length()) => edit.undo(),
                     None => {
                         edit.replace_range(rules, range, &line, EditKind::Typing)?;
                     }
@@ -1045,6 +1048,31 @@ mod tests {
             (2..2, true, [20., 4., 1., 12.]),
         ] {
             assert_eq!(rows.frame(units.clone(), upstream), Frame { x, y, width, height }, "{units:?}");
+        }
+    }
+
+    #[test]
+    fn only_removing_the_whole_preedit_restores_the_original_selection() {
+        for system in [System::Mac, System::Linux, System::Windows] {
+            for (search, selection, range, expected, caret) in [
+                (false, [3, 0], [0, 2], "abc", 0),
+                (true, [3, 0], [0, 2], "", 0),
+                (true, [1, 2], [1, 3], "abc", 2),
+                (false, [1, 2], [1, 2], "aic", 2),
+                (false, [1, 1], [1, 3], "abc", 1),
+            ] {
+                let mut field = Typing::new(InstanceId(1), "abc", false, 0, system);
+                field.is_search = search;
+                for input in [
+                    Typed::Select(selection),
+                    Typed::Marked { text: "ni", start: 2, end: 2 },
+                    Typed::Replace { range, text: "", marked: None },
+                ] {
+                    field.apply(&AsciiCharacters, &Rows::default(), system, input).unwrap();
+                }
+                let edit = &field.editor.edit;
+                assert_eq!((edit.text(), edit.caret(), edit.marked()), (expected, caret, None));
+            }
         }
     }
 

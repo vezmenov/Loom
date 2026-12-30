@@ -3788,6 +3788,30 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn removing_the_marked_range_restores_the_selection_replaced_by_preedit() {
+        use Input::{Int, Text};
+        install_field_host();
+        let id = open(r#"state draft = "a😀b"
+            TextField(text: $draft).frame(width: 120, height: 28)"#);
+        let read = || super::super::queries::query(id, &[Text("editing")]).unwrap();
+        asked(id, &[Int(16), Int(0)]);
+        asked(id, &[Int(18), Int(3), Int(1)]);
+        let selected = read();
+        asked(id, &[Int(14), Text("ni"), Int(2), Int(2)]);
+        asked(id, &[Int(14), Text("你"), Int(1), Int(1)]);
+        asked(id, &[Int(12), Text(""), Int(1), Int(2)]);
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "a😀b");
+        }).unwrap();
+        assert_eq!(read(), selected);
+        asked(id, &[Int(12), Text(""), Int(1), Int(3)]);
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "ab");
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn edits_belong_to_the_field_and_composition_that_requested_them() {
         use Input::{Bool, Int, List, Text};
         install_field_host();
