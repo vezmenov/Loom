@@ -205,6 +205,8 @@ pub(crate) struct Cursor<'a> {
 
 type Fields<'a> = BTreeMap<Cow<'a, str>, (StringId, Value)>;
 
+const LEGACY_RECORD: u32 = u32::MAX - 1;
+
 struct Open {
     shape: u32,
     left: u32,
@@ -570,16 +572,23 @@ impl<'a> Reader<'a> {
         Value::Record(id)
     }
 
-    fn legacy_record(&mut self, depth: usize) -> Result<Value> {
-        let count = self.cursor.bounded(self.limits.collection)?;
-        let mut fields = Fields::new();
-        for _ in 0..count {
-            let key = self.string_id()?;
-            let text = self.constants.strings[key.0 as usize];
-            let value = self.value(depth)?;
-            Self::keep(&mut fields, text, key, value);
+    fn legacy_record(&mut self, start: usize, keys: &mut Vec<StringId>) -> Value {
+        let count = self.pending.len() - start;
+        let entries = keys.drain(keys.len() - count..).zip(self.pending.drain(start..));
+        if count <= 1 {
+            let keys = TableRange { start: self.constants.keys.len() as u32, count: count as u32 };
+            let values = TableRange { start: self.constants.values.len() as u32, count: count as u32 };
+            for (key, value) in entries {
+                self.constants.keys.push(key);
+                self.constants.values.push(value);
+            }
+            return self.record_value(keys, values);
         }
-        Ok(self.sorted_record(fields))
+        let mut fields = Fields::new();
+        for (key, value) in entries {
+            Self::keep(&mut fields, self.constants.strings[key.0 as usize], key, value);
+        }
+        self.sorted_record(fields)
     }
 
     fn keep(fields: &mut Fields<'a>, text: &'a str, key: StringId, value: Value) {
@@ -636,20 +645,24 @@ impl<'a> Reader<'a> {
 
     #[inline(never)]
     pub(crate) fn nested(&mut self, first: u8, depth: usize) -> Result<Value> {
-        if first == 7 { self.legacy_record(depth) } else { self.collection(first, depth) }
+        if first == 7 { self.collection::<true>(first, depth) } else { self.collection::<false>(first, depth) }
     }
 
     #[inline]
-    fn collection(&mut self, first: u8, depth: usize) -> Result<Value> {
+    fn collection<const LEGACY: bool>(&mut self, first: u8, depth: usize) -> Result<Value> {
+        let mut legacy_keys = Vec::new();
         let deepest = self.limits.depth;
         let strings = self.constants.strings.len();
         let mut at = self.cursor;
         let mut values_left = self.values_left;
         let mut level = depth;
-        let mut list = self.list(&mut at, first, level < deepest, values_left)?;
+        let mut list = self.list::<LEGACY>(&mut at, first, level < deepest, values_left)?;
         loop {
             while list.left > 0 {
                 list.left -= 1;
+                if LEGACY && list.shape == LEGACY_RECORD {
+                    legacy_keys.push(at.string_id(strings)?);
+                }
                 if values_left == 0 {
                     self.cursor = at;
                     self.values_left = 0;
@@ -659,25 +672,29 @@ impl<'a> Reader<'a> {
                 let tag = at.byte()?;
                 if tag <= 5 {
                     at.scalar(tag, strings, |value| self.pending.push(value))?;
-                } else if tag == 7 {
+                } else if !LEGACY && tag == 7 {
                     self.values_left = values_left;
-                    let record = self.apart(&mut at, |r| r.legacy_record(level + 1))?;
+                    let record = self.apart(&mut at, |r| r.collection::<true>(tag, level + 1))?;
                     self.pending.push(record);
                     values_left = self.values_left;
                 } else {
                     level += 1;
-                    let inner = self.list(&mut at, tag, level < deepest, values_left)?;
+                    let inner = self.list::<LEGACY>(&mut at, tag, level < deepest, values_left)?;
                     self.open.push(std::mem::replace(&mut list, inner));
                 }
             }
-            let start = self.constants.values.len() as u32;
-            let held = &self.pending[list.start as usize..];
-            let values = TableRange { start, count: held.len() as u32 };
-            self.constants.values.extend_from_slice(held);
-            self.pending.truncate(list.start as usize);
-            let value = match self.constants.shapes.get(list.shape as usize) {
-                Some(&keys) => self.record_value(keys, values),
-                None => Value::List(values),
+            let start = list.start as usize;
+            let value = if LEGACY && list.shape == LEGACY_RECORD {
+                self.legacy_record(start, &mut legacy_keys)
+            } else {
+                let held = &self.pending[start..];
+                let values = TableRange { start: self.constants.values.len() as u32, count: held.len() as u32 };
+                self.constants.values.extend_from_slice(held);
+                self.pending.truncate(start);
+                match self.constants.shapes.get(list.shape as usize) {
+                    Some(&keys) => self.record_value(keys, values),
+                    None => Value::List(values),
+                }
             };
             if level == depth {
                 self.position = at.position;
@@ -693,9 +710,10 @@ impl<'a> Reader<'a> {
     }
 
     #[inline(always)]
-    fn list(&self, at: &mut Cursor<'_>, tag: u8, is_allowed: bool, values_left: usize) -> Result<Open> {
+    fn list<const LEGACY: bool>(&self, at: &mut Cursor<'_>, tag: u8, is_allowed: bool, values_left: usize) -> Result<Open> {
         let (shape, left) = match tag {
             6 => (u32::MAX, at.bounded(self.limits.collection)?),
+            7 if LEGACY => (LEGACY_RECORD, at.bounded(self.limits.collection)?),
             8 => {
                 let shape = at.uint(i32::MAX as u32)?;
                 let Some(keys) = self.constants.shapes.get(shape as usize) else {
@@ -706,6 +724,9 @@ impl<'a> Reader<'a> {
             _ => return Err(at.error("bad value tag")),
         };
         if left > 0 && !is_allowed {
+            if LEGACY && shape == LEGACY_RECORD {
+                at.string_id(self.constants.strings.len())?;
+            }
             return Err(at.error(if values_left == 0 { "too many constant values" } else { "value too deep" }));
         }
         Ok(Open { shape, left, start: self.pending.len() as u32 })
@@ -822,6 +843,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_keys_stay_with_their_values_across_nested_lists_and_records() {
+        let bytes = [7, 2, 1, 6, 2, 7, 1, 0, 3, 14, 2, 0, 7, 0];
+        for (budget, offset) in [0, 3, 5, 8, 10, 12, 14].into_iter().enumerate() {
+            let mut r = reader(&bytes);
+            r.constants.strings = vec!["a", "b"];
+            r.values_left = budget;
+            let value = r.value(0);
+            assert_eq!((r.position, r.values_left), (offset, 0));
+            if budget < 6 {
+                assert_eq!(value.unwrap_err(), r.error("too many constant values"));
+                continue;
+            }
+            assert_eq!(value.unwrap(), Value::Record(2));
+            let (keys, values) = r.constants.record(2).unwrap();
+            assert_eq!(keys, &[StringId(0), StringId(1)]);
+            let [Value::Record(1), Value::List(list)] = values else { panic!() };
+            assert_eq!(r.constants.list(*list).unwrap(), &[Value::Record(0), Value::Bool(true)]);
+            assert_eq!(r.constants.record(0).unwrap().1, &[Value::Int(7)]);
+            assert!(r.constants.record(1).unwrap().0.is_empty());
+        }
+    }
+
+    #[test]
     fn constants_stop_at_the_deepest_level_and_an_empty_list_may_sit_on_it() {
         let nest = |lists: usize, last: &[u8]| [&[6, 1].repeat(lists), last].concat();
         for (lists, last) in [(63, &[0][..]), (63, &[6, 0]), (62, &[7, 0])] {
@@ -857,6 +901,40 @@ mod tests {
                 for level in [&[6, 1][..], &[7, 1, 0], &[8, 0]] {
                     assert_eq!(read(level, 128), Ok(()), "{level:?}");
                     assert_eq!(read(level, 129), Err("value too deep".into()), "{level:?}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn legacy_collections_obey_the_callers_limit_at_every_level() {
+        for bytes in [&[7, 2][..], &[6, 1, 7, 2], &[7, 1, 0, 6, 2], &[7, 1, 0, 7, 2]] {
+            let mut r = reader(bytes);
+            r.limits.collection = 1;
+            r.constants.strings = vec!["a"];
+            let error = r.value(0).unwrap_err();
+            assert_eq!((error.message.as_str(), error.offset), ("value 2 over limit 1", bytes.len()));
+        }
+    }
+
+    #[test]
+    fn lists_and_legacy_records_share_the_depth_limit_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 << 10)
+            .spawn(|| {
+                for profile in [DecodeProfile::Standard, DecodeProfile::Bundled] {
+                    let levels = [6, 1, 7, 1, 0].repeat(profile.depth() / 2 - 1);
+                    let read = |tail: &[u8]| {
+                        let bytes = [levels.as_slice(), tail].concat();
+                        let mut r = reader(&bytes);
+                        r.limits = profile.into();
+                        r.constants.strings = vec!["a"];
+                        r.value(0).map(|_| ()).map_err(|e| e.message)
+                    };
+                    assert_eq!(read(&[6, 1, 1]), Ok(()));
+                    assert_eq!(read(&[6, 1, 7, 1, 0, 1]), Err("value too deep".into()));
                 }
             })
             .unwrap()
