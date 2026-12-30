@@ -1496,6 +1496,7 @@ mod tests {
             color: 0x000000ff,
         };
         let source = "A longer green label across the page";
+        let end = source.len() as u32;
         let span = Span {
             bytes: range(0, 2),
             face: font,
@@ -1504,34 +1505,38 @@ mod tests {
             attachment: None,
         };
         let colored = Span {
-            bytes: range(2, source.len() as u32),
+            bytes: range(2, end),
             face: Face {
                 color: 0x11aa00ff,
                 ..font
             },
             ..span
         };
+        let spans = [span, colored];
         let mut cache = Paragraphs::default();
         for cut in [Cut::End, Cut::Middle, Cut::Start] {
-            let (plan, ink, width) =
-                rows(&mut cache, source, &[span, colored], font, 90., Inset::First(0.), 1, cut, Flow::Drawn).map(|r| (r.0, r.1, r.2)).unwrap();
+            let (plan, ink, width, ..) =
+                rows(&mut cache, source, &spans, font, 90., Inset::First(0.), 1, cut, Flow::Drawn).unwrap();
+            assert_eq!(plan.len(), 1);
             assert!(plan[0].cut.is_some());
             assert_eq!(ink, colored.face.color);
             let hidden = plan[0].cut.unwrap();
-            let mark = cache
-                .clusters("…", font, 0., true)
-                .unwrap()
-                .iter()
-                .map(|cluster| f64::from(cluster.advance))
-                .sum::<f64>();
-            let mut from = 0;
-            let mut visible = mark;
-            for cluster in clusters(&mut cache, source, &[span, colored]).unwrap().iter() {
-                if cluster.end <= hidden.start || from >= hidden.start + hidden.count {
-                    visible += cluster.advance;
-                }
-                from = cluster.end;
-            }
+            assert!(hidden.count > 0);
+            assert_eq!(hidden.start == 0, cut == Cut::Start);
+            assert_eq!(hidden.start + hidden.count == end, cut == Cut::End);
+            let visible = if cut == Cut::End {
+                let mark = cache.clusters("…", font, 0., true).unwrap();
+                let mark = mark.iter().map(|c| f64::from(c.advance)).sum::<f64>();
+                clusters(&mut cache, source, &spans)
+                    .unwrap()
+                    .iter()
+                    .take_while(|c| c.end <= hidden.start)
+                    .fold(mark, |width, c| width + c.advance)
+            } else {
+                let block = resources::ShapedText::prepare(source, colored.face, &spans, &plan).unwrap();
+                f64::from(crate::desktop::text::loom_text_x(block.handle(), 0, end))
+            };
+            assert!(visible > 0. && visible <= 90.);
             assert_eq!(width, Some(visible));
         }
     }
