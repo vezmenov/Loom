@@ -690,3 +690,19 @@ fn two_rows_keep_fading_through_two_scroll_clamps() {
     page.scene_at(Stage::at(1.05), size, Grid::default(), &mut scene);
     assert!(scene.exits.samples.is_empty());
 }
+
+#[test]
+fn the_retained_display_can_reverse_an_entrance_before_its_second_frame() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = conditional_page();
+    let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    surface.now = 1.;
+    let start = page.step(&[Event::Handler("show", &[])], &[], surface, &mut Host).unwrap();
+    assert!(start.display.drawing().unwrap().exits.sources.iter().any(|source| source.is_unseen));
+    surface.now = 1.5;
+    let leaving = page.step(&[Event::Handler("hide", &[])], &[], surface, &mut Host).unwrap();
+    let exits = &leaving.display.drawing().unwrap().exits;
+    let [exit] = exits.samples.as_slice() else { panic!("expected the interrupted entrance") };
+    assert_eq!((exit.pose.opacity, exit.pose.scale, exit.pose.blur_radius), (0.5, 0.75, 4.));
+}

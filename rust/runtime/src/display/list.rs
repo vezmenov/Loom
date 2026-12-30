@@ -682,6 +682,7 @@ impl PageLayout {
             entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
         }
         let scene = drawing.get_or_insert_with(blank_scene);
+        scene.retains_entrances = into.exits != super::Exits::Skipped;
         scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, into.exits);
         into.drawing = drawing;

@@ -413,6 +413,7 @@ pub struct Scene {
     composed: f64,
     pub(crate) clock: f64,
     pub(super) native_loops: bool,
+    pub(super) retains_entrances: bool,
     pub(super) raises_thumbs: bool,
     pure: std::ops::Range<usize>,
     due: f64,
@@ -3433,7 +3434,7 @@ impl Traversal<'_> {
         let holding_exit = scope.holding_exit();
         let plays_entry = transforms && !holding_exit && self.entrances.interval(e).is_some();
         let entrance = if transforms && !holding_exit && !plays_entry { self.entrances.pose(e) } else { None };
-        let keep_exit = !unseen && scope.stage().is_some()
+        let keep_exit = !unseen && into.retains_entrances && scope.stage().is_some()
             && (!self.matching.matches_views || self.entrances.timer_pending)
             && entrance.is_some_and(|p| p.opacity == 0.)
             && self.keeps_entrance(e) && self.can_hold_exit(e, 0);
