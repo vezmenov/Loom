@@ -111,6 +111,18 @@ impl Router {
         time: f64,
         apply: impl FnMut(Step),
     ) -> (Axis, f64) {
+        self.route_with_roll(chain, delta, precise, time, None, apply)
+    }
+
+    pub(super) fn route_with_roll(
+        &mut self,
+        chain: &[Target],
+        delta: Point,
+        precise: bool,
+        time: f64,
+        roll: Option<(u32, f64)>,
+        apply: impl FnMut(Step),
+    ) -> (Axis, f64) {
         if !precise || !self.continues(time) {
             self.reset();
         }
@@ -118,7 +130,7 @@ impl Router {
         if time.is_finite() {
             self.last = Some(time);
         }
-        self.turn(chain, delta, precise, apply)
+        self.turn(chain, delta, precise, roll, apply)
     }
 
     pub(super) fn turn(
@@ -126,6 +138,7 @@ impl Router {
         chain: &[Target],
         delta: Point,
         precise: bool,
+        roll: Option<(u32, f64)>,
         mut apply: impl FnMut(Step),
     ) -> (Axis, f64) {
         let dx = finite(delta.x);
@@ -175,6 +188,11 @@ impl Router {
                 break;
             }
             let before = t.offset.clamp(0., t.limit);
+            if let Some((instance, pending)) = roll
+                && t.instance == instance && pending * remaining > 0.
+            {
+                remaining += (before + pending).clamp(0., t.limit) - before;
+            }
             let offset = (before + remaining).clamp(0., t.limit);
             let consumed = offset - before;
             if consumed.abs() > 1e-6 {

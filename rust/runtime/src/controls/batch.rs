@@ -2540,7 +2540,7 @@ impl Controls {
                 route.owner = input.owner;
             }
             let mut steps = Vec::new();
-            let (_, rest) = route.turn(&pagers, Point { x: dx, y: dy }, input.precise, |step| steps.push(step));
+            let (_, rest) = route.turn(&pagers, Point { x: dx, y: dy }, input.precise, None, |step| steps.push(step));
             Some(PagerTurn { owner: route.owner, locked: route.axis.is_some(), consumed: !steps.is_empty() || route.owner.is_some() && rest == 0., steps })
         });
         WheelTargets { targets: [container, handler, above], tokens, pager }
@@ -2863,7 +2863,8 @@ impl Controls {
         let rolls = !precise && self.rolls_wheel && !self.reduces_motion;
         let mut turned = None;
         let mut moved = None;
-        let (axis, left) = router.route(&chain, pixels, precise, time, |step| {
+        let pending = self.wheel_roll.filter(|_| rolls).map(|(at, roll)| (at, roll.pending()));
+        let (axis, left) = router.route_with_roll(&chain, pixels, precise, time, pending, |step| {
             if let Some(editor) = &mut self.editor_wheel && step.instance == editor.instance {
                 editor.offset = step.offset;
                 self.changes.push(Change::Consumed);
@@ -2902,7 +2903,9 @@ impl Controls {
             let joined = self
                 .wheel_roll
                 .filter(|(at, _)| *at == instance)
-                .and_then(|(_, roll)| roll.joined(distance));
+                .and_then(|(_, roll)| {
+                    if distance == roll.pending() { Some(roll) } else { roll.joined(distance - roll.pending()) }
+                });
             if let Some(roll) = joined {
                 self.wheel_roll = Some((instance, roll));
             } else {

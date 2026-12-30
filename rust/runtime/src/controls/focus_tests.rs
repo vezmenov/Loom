@@ -523,6 +523,52 @@ fn wheel_on_child_moves_nearest_area_then_parent_in_the_same_turn() {
 }
 
 #[test]
+fn rapid_wheel_notches_pass_the_remaining_distance_to_the_outer_list() {
+    use super::{scroll::ScrollPosition, wheel::Phase};
+    let list = |value, furthest| ScrollPosition {
+        value,
+        furthest,
+        viewport: 30.,
+        page_length: 6.,
+        horizontal: false,
+        sticks_to_bottom: false,
+    };
+    for (start, first, second, child, parent) in [
+        (0., -1., -1., 60., 120.),
+        (60., 1., 1., 0., 80.),
+        (20., -1., -1., 60., 140.),
+        (40., 1., 1., 0., 60.),
+        (0., -0.5, -0.5, 40., 100.),
+        (0., -1., 1., 0., 62.),
+    ] {
+        let mut f = Fixture::default();
+        let mut c = Controls::default();
+        let mut scene = f.scene();
+        scene.targets[0].scroll = Some(list(100., 200.));
+        scene.targets[1].identity = crate::identity::InstanceId(1);
+        scene.targets[1].scroll = Some(list(start, 60.));
+        let notch = |dy| Input::Wheel {
+            point: Point { x: 35., y: 5. },
+            dx: 0.,
+            dy,
+            precise: false,
+            phase: Phase::None,
+            momentum: Phase::None,
+            modifiers: 0,
+            inverted: false,
+        };
+        c.batch(&mut scene, &[
+            TimedInput { time: 1., event: Input::WheelRules { rolls: true, embedded: false } },
+            TimedInput { time: 1., event: notch(first) },
+            TimedInput { time: 1.02, event: notch(second) },
+            TimedInput { time: 2., event: Input::WheelFrame },
+        ]);
+        assert_eq!(scene.targets[1].scroll.unwrap().value, child);
+        assert_eq!(scene.targets[0].scroll.unwrap().value, parent);
+    }
+}
+
+#[test]
 fn press_look_tracks_exit_return_cancellation_and_busy_controls() {
     let mut f = Fixture::default();
     let mut c = Controls::default();

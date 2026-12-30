@@ -155,6 +155,10 @@ pub struct WheelRoll {
 impl WheelRoll {
     const PACE: f64 = 20.;
 
+    pub(super) fn pending(self) -> f64 {
+        self.hidden
+    }
+
     pub fn joined(self, distance: f64) -> Option<Self> {
         (self.rest * distance > 0.).then_some(Self {
             rest: distance + self.rest,
