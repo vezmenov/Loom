@@ -272,6 +272,7 @@ pub struct Page<'doc> {
     host_changed: bool,
     told_offsets: Vec<(InstanceId, [f64; 2])>,
     pending_environment: bool,
+    pending_resources: bool,
     host_animation: Option<PendingAnimation>,
     host_timers: bool,
     looks_ahead: bool,
@@ -649,6 +650,7 @@ impl<'doc> Page<'doc> {
             host_changed: config.deferred,
             told_offsets: Vec::new(),
             pending_environment: false,
+            pending_resources: false,
             host_animation: None,
             host_timers: config.deferred,
             looks_ahead: false,
@@ -1710,6 +1712,13 @@ impl<'doc> Page<'doc> {
             self.control(&[report], surface, host, |_, _, _| Tap::default())?;
         }
         if surface.layout_only { Ok(()) } else { self.time_row(surface, host) }
+    }
+
+    pub fn refresh_host_resources(&mut self) -> Result<()> {
+        self.with_session(Session::refresh_host_answers)?;
+        self.pending_resources = true;
+        self.host_changed = true;
+        Ok(())
     }
 
     pub fn defer_environment(&mut self, environment: crate::environment::Environment<'doc>) -> Result<()> {
@@ -5188,7 +5197,8 @@ impl<'doc> Page<'doc> {
             self.layout
                 .wear(self.session.theme(surface.dark), &self.session)?;
         }
-        if self.revision == 0
+        if std::mem::take(&mut self.pending_resources)
+            || self.revision == 0
             || environment_changed
             || theme_changed
             || surface.right_to_left != self.surface.right_to_left

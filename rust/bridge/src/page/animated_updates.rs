@@ -439,6 +439,23 @@ fn the_same_palette_does_not_interrupt_a_running_move() {
 }
 
 #[test]
+fn the_same_palette_refreshes_resources_while_a_move_continues() {
+    let mut stage = turning(r#"Text("Title").offset(x: on ? 100 : 0).id("box")"#);
+    let resources = |stage: &Stage| stage.page(|live| live.page.snapshot().unwrap().resources);
+    stage.draw(0., &[]);
+    stage.turn();
+    stage.draw(1., &[]);
+    let before = resources(&stage);
+    stage.wear(&[]);
+    stage.draw(1.5, &[]);
+    near(stage.look("box").offset[0], 100. * eased(0.5));
+    assert_eq!(resources(&stage), before + 1);
+    stage.draw(2., &[]);
+    near(stage.look("box").offset[0], 100.);
+    assert_eq!(resources(&stage), before + 1);
+}
+
+#[test]
 fn a_moving_view_shows_a_new_theme_press_hover_size_and_style() {
     let mut stage = turning(r##"
         state low = false

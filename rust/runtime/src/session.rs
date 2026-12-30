@@ -1584,14 +1584,19 @@ impl<'a> Session<'a> {
     }
 
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
-        self.calls = Default::default();
-        let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
         let previous = self.hosts.environment.replace(Box::new(environment));
-        if let Err(e) = self.run(&[Event::Refresh], &[], keep_rows) {
+        if let Err(e) = self.refresh_host_answers() {
             self.hosts.environment = previous;
             self.calls = Default::default();
             return Err(e);
         }
+        Ok(())
+    }
+
+    pub(crate) fn refresh_host_answers(&mut self) -> Result<()> {
+        self.calls = Default::default();
+        let keep_rows = self.has_lazy_rows() && self.environment().is_some_and(|env| env.forms.is_none());
+        self.run(&[Event::Refresh], &[], keep_rows)?;
         self.settle();
         self.environment_revision = self.revision;
         Ok(())
