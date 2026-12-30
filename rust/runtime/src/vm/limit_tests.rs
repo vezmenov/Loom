@@ -134,7 +134,7 @@ fn reduce_charges_the_growing_list_with_or_without_a_call_frame() {
 
 #[test]
 fn an_expression_may_run_its_last_instruction_and_not_one_more() {
-    for (trust, limit, calls) in [(Trust::Untrusted, 100_000, 1), (Trust::App, 4_000_000, 39)] {
+    for (trust, limit, calls) in [(Trust::Untrusted, 100_000, 1), (Trust::User, 100_000, 1), (Trust::App, 4_000_000, 39)] {
         let doc = |more: usize| {
             let work = (0..limit / (2 * calls + 2)).flat_map(|_| [Push(Value::Null), Store(0)]);
             let calls = (0..calls).flat_map(|_| [Apply(ExprId(1), 0), Store(0)]);
@@ -153,7 +153,14 @@ fn an_expression_may_run_its_last_instruction_and_not_one_more() {
         assert_eq!(eval(&doc(most + 1), trust, &mut budget), (Err(error.clone()), 0));
         if trust == Trust::App {
             assert_eq!(open(doc(most)), Ok(Value::Int(7)));
-            assert_eq!(open(doc(most + 1)), Err(error));
+            assert_eq!(open(doc(most + 1)), Ok(Value::Null));
+        } else {
+            let view = |n| {
+                Session::start_restricted(doc(n), trust, &[], &[], Environment::default())
+                    .map(|session| session.properties()[0].value)
+            };
+            assert_eq!(view(most), Ok(Value::Int(7)));
+            assert_eq!(view(most + 1), Err(crate::session::OpenError::Runtime(error)));
         }
     }
 }
