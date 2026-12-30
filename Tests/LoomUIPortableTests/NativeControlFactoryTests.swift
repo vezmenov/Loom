@@ -34,9 +34,8 @@ final class NativeControlFactoryTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
     private var made: [Input] = []
-    private var hosted: LoomHostView?
 
-    private func context(_ theme: LoomTheme = .light, _ kinds: Set<NodeKind> = [.textField]) -> LoomUIContext {
+    private func context(_ theme: LoomTheme = .light, _ kinds: Set<NodeKind> = [.textField], hosted: LoomHostView? = nil) -> LoomUIContext {
         LoomUIContext(theme: theme, localize: { $0 }, nativeControls: kinds, makeNativeControl: { [unowned self] element, changed in
             guard element.kind != .searchField else { return nil }
             let input = Input(element, hosted ?? LoomHostView(frame: .zero), changed)
@@ -57,7 +56,6 @@ final class NativeControlFactoryTests: XCTestCase {
     private let form = """
     state name = "Ann"
     state sent = ""
-    state focused = ""
     VStack(alignment: .leading, spacing: 0) {
         Rect().frame(width: 10, height: 20).id("above")
         TextField("Name", text: $name).padding(h: 10).onTap { sent = "sent " + name }.id("name")
@@ -222,8 +220,7 @@ final class NativeControlFactoryTests: XCTestCase {
         let field = LoomView(document: try LoomCompiler.compile("Rect()"), frame: .zero, trust: .app), editor = LoomTypesetEditor()
         editor.attach(to: field)
         editor.insert("Ann", replacing: NSRange(location: 0, length: 0))
-        hosted = field
-        let view = try show(form, context())
+        let view = try show(form, context(hosted: field))
         XCTAssertTrue(view.focusField(id: "name"))
         XCTAssertTrue(window.focusTarget === field)
         XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
@@ -243,6 +240,9 @@ final class NativeControlFactoryTests: XCTestCase {
         window.makeFirstResponder(made[1].field)
         XCTAssertEqual(view.focusedFieldId, "city")
         XCTAssertEqual(value(view, "$focusedField"), .string("city"))
+        let previous = try XCTUnwrap(view.nextFocus(forward: false) { view.nativeView(for: $0) === window.focusTarget })
+        XCTAssertTrue(view.focusField(id: previous.style.id))
+        XCTAssertTrue(window.focusTarget === made[0].field)
         window.makeFirstResponder(nil)
         XCTAssertEqual(value(view, "$focusedField"), .string(""))
     }
