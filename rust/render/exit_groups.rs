@@ -787,6 +787,7 @@ enum Effects {
 }
 
 enum OutlineSource {
+    AnimatedFill,
     Vector { verbs: Box<[u8]>, points: Box<[f32]> },
     Line { verbs: Box<[u8]>, points: Box<[f32]>, dash: Box<[f64]>, inner: f64, scale: f32 },
     Box(super::BoxShape),
@@ -837,6 +838,20 @@ pub(super) fn turned_fill(batch: &mut Batch<'_>, start: usize, shape: super::Box
     });
 }
 
+pub(super) fn keep_animated_fill(batch: &mut Batch<'_>, start: usize, transform: Affine) {
+    stage(|s| {
+        if let Some(Item { shape: Shape::Path(path, _), .. }) = s.frame.items.get(start)
+            && matches!(path.contours.style, PathStyleKey::Fill(_))
+        {
+            batch.exit_paths.insert(start, Rc::new(VectorFill {
+                source: OutlineSource::AnimatedFill,
+                transform,
+                contours: path.contours.clone(),
+            }));
+        }
+    });
+}
+
 pub(super) fn empty_line(color: u32, width: f32, cap: u32, join: u32) {
     stage(|s| {
         let style = PathStyleKey::Stroke { width: width.to_bits(), cap, join, miter: 10f32.to_bits() };
@@ -864,6 +879,14 @@ pub(super) fn keep_line(batch: &mut Batch<'_>, start: usize, (verbs, points, das
 }
 
 impl VectorFill {
+    fn filled(&self, s: &mut super::Stage, path: &drawing::PathData, placement: Affine) -> Option<Outline> {
+        let points = loom_render::scene_strokes::original_points(&path.verbs, &path.points, [0.; 2])?;
+        let t = self.transform.then(placement);
+        s.steps.clear();
+        s.trace(&path.verbs, &points, LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty });
+        outline(s, self.contours.style)
+    }
+
     fn retraced(&self, s: &mut super::Stage, (trim, phase, width): ([f64; 2], f64, Option<f64>), path: Option<&drawing::PathData>, placement: Affine) -> Option<Outline> {
         let OutlineSource::Line { verbs, points, dash, inner, scale } = &self.source else { return None };
         let mut style = self.contours.style;
@@ -899,7 +922,7 @@ impl VectorFill {
         match &self.source {
             OutlineSource::Vector { verbs, points } => s.trace(verbs, points, LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty }),
             OutlineSource::Box(shape) => s.trace_contour(*shape, 0., t),
-            OutlineSource::Line { .. } => return,
+            OutlineSource::Line { .. } | OutlineSource::AnimatedFill => return,
         }
         path.bounds = super::super::extent(&s.steps, 0.);
         path.area = path.bounds.dilate(gpui::px(1.));
@@ -2421,14 +2444,24 @@ impl Groups {
                             };
                             if let Shape::Path(path, _) = &mut shape
                                 && let Some((_, slide)) = movement
-                                && let Some(stroke) = slide.motion.line(slide.part, sample.time)
-                                && let Some(line) = source.paths.get(&Rc::as_ptr(&path.contours)).filter(|line| matches!(line.source, OutlineSource::Line { .. }))
+                                && let Some(saved) = source.paths.get(&Rc::as_ptr(&path.contours))
                             {
                                 let turn = slid.filter(|step| step.edge.is_none()).and_then(path_turn);
-                                let shape = slide.motion.line_path(slide.part, sample.time);
-                                let Some(drawn) = line.retraced(s, stroke, shape.as_deref(), turn.unwrap_or(Affine::IDENTITY)) else { continue };
-                                *path = drawn;
-                                is_placed = turn.is_some();
+                                let placement = turn.unwrap_or(Affine::IDENTITY);
+                                if matches!(saved.source, OutlineSource::AnimatedFill)
+                                    && let Some(data) = slide.motion.line_path(slide.part, sample.time)
+                                {
+                                    let Some(drawn) = saved.filled(s, &data, placement) else { continue };
+                                    *path = drawn;
+                                    is_placed = turn.is_some();
+                                } else if matches!(saved.source, OutlineSource::Line { .. })
+                                    && let Some(stroke) = slide.motion.line(slide.part, sample.time)
+                                {
+                                    let data = slide.motion.line_path(slide.part, sample.time);
+                                    let Some(drawn) = saved.retraced(s, stroke, data.as_deref(), placement) else { continue };
+                                    *path = drawn;
+                                    is_placed = turn.is_some();
+                                }
                             }
                             if let Some(slid) = slid.filter(|_| !is_placed) {
                                 if let Shape::Path(path, _) = &mut shape

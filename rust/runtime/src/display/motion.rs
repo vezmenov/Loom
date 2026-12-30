@@ -9,7 +9,7 @@ use super::shader_glide::ShaderGlide;
 use super::theme::{Ink, Rgba, Theme};
 use super::scene::is_plain;
 use super::update::{Updates, is_inside_row, is_near};
-use crate::hashing::Map;
+use crate::hashing::{Map, Set};
 use crate::identity::InstanceId;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -650,6 +650,7 @@ fn around(tree: &Tree, e: u32, mut turns: &[Lean]) -> Affine {
 struct Keyed {
     playing: Playing,
     resting_path: Option<Arc<str>>,
+    moves_line: bool,
     flips: bool,
     mirrored: bool,
     moves_anchor: bool,
@@ -778,7 +779,7 @@ impl Glide {
     }
 
     fn line(&self, dresses: &[GlideDress], keyed: &[Keyed], now: f64) -> Option<([f64; 2], f64, Option<f64>)> {
-        let keyed = keyed.get(self.keyed as usize).filter(|keyed| keyed.resting_path.is_some() || keyed.playing.moves_line())?;
+        let keyed = keyed.get(self.keyed as usize).filter(|keyed| keyed.moves_line)?;
         let progress = keyed.playing.progress(now);
         let value = |channel| keyed.playing.value(channel, progress?);
         let [start, end] = keyed.trim.value(now);
@@ -970,6 +971,7 @@ pub struct ExitSlides {
     parts: Vec<Part>,
     is_turned: bool,
     has_lines: bool,
+    moving_paths: Set<u32>,
 }
 
 #[derive(Default)]
@@ -1108,6 +1110,10 @@ impl ExitSlides {
         self.glides.get(self.parts[part].own as usize)?.1.shade(&self.keyed, since, now)
     }
 
+    pub fn moves_path(&self, element: u32) -> bool {
+        self.moving_paths.contains(&element)
+    }
+
     pub fn has_lines(&self) -> bool {
         self.has_lines
     }
@@ -1162,6 +1168,7 @@ impl ExitSlides {
         self.shadows.clear();
         self.above.clear();
         self.parts.clear();
+        self.moving_paths.clear();
         (self.is_turned, self.has_lines) = (false, false);
     }
 
@@ -1331,17 +1338,18 @@ impl ExitSlides {
             );
             let phase = line.map_or(0., |line| line.phase);
             let shade = motion.shadow.as_deref().and_then(|shadow| shadow.plan).map_or(0., |plan| plan.opacity);
-            let moves_line = playing.moves_line();
-            let resting_path = if playing.source.path.is_some() && !motion.moves_mask()
-                && (moves_line || motion.shown.as_deref().is_some_and(|shown| shown.border > 0.))
-            {
+            let resting_path = if playing.source.path.is_some() && !motion.moves_mask() {
                 effects.and_then(Effects::path).cloned()
             } else {
                 None
             };
-            self.has_lines |= moves_line || resting_path.is_some();
+            if resting_path.is_some() {
+                self.moving_paths.insert(e);
+            }
+            let moves_line = playing.moves_line() || resting_path.is_some() && motion.shown.as_deref().is_some_and(|shown| shown.border > 0.);
+            self.has_lines |= moves_line;
             let way = glide.way(&self.dresses, playing, flips);
-            self.keyed.push(Keyed { playing: playing.clone(), resting_path, flips, mirrored, moves_anchor, way, trim, phase, shade });
+            self.keyed.push(Keyed { playing: playing.clone(), resting_path, moves_line, flips, mirrored, moves_anchor, way, trim, phase, shade });
             glide.keyed = self.keyed.len() as u32 - 1;
         }
         if !self.is_turned {
@@ -3365,8 +3373,8 @@ impl PageLayout {
                 }
                 let has_shadow = shown.shadow.is_some();
                 if lag == 0.0 {
-                    let stroked_path = traits.is_path && !keyed.moves_mask && shown.border > 0.;
-                    keyed.goes_on = progress.is_some() && motions.scrub.is_none() && keyed.settling.is_none() && !playing.is_paused() && playing.moves(stroked_path);
+                    let draws_path = traits.is_path && !keyed.moves_mask;
+                    keyed.goes_on = progress.is_some() && motions.scrub.is_none() && keyed.settling.is_none() && !playing.is_paused() && playing.moves(draws_path);
                 }
                 if let Some(progress) = progress
                     && (play(playing, traits, shown, &self.theme, blur_limit, progress)

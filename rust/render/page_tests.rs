@@ -1650,13 +1650,17 @@ fn boxes_drawn(hex: &str, steps: &[(f64, Option<&str>)]) -> Vec<Vec<(i32, i32)>>
 }
 
 fn edges_drawn(hex: &str, steps: &[(f64, Option<&str>)]) -> Vec<Vec<([f32; 4], i32)>> {
-    use loom_render::runtime::PageEvent;
-
-    let edges = |b: &gpui::Bounds<gpui::Pixels>| [b.left(), b.top(), b.right(), b.bottom()].map(f32::from);
     let bytes: Vec<_> = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect();
+    page_edges(&bytes, steps)
+}
+
+fn page_edges(bytes: &[u8], steps: &[(f64, Option<&str>)]) -> Vec<Vec<([f32; 4], i32)>> {
+    use loom_render::runtime::PageEvent;
+
+    let edges = |b: &gpui::Bounds<gpui::Pixels>| [b.left(), b.top(), b.right(), b.bottom()].map(f32::from);
     let _guard = media::tests::exclusive();
     let mut host = NativeHost::default();
     let surface = PageSurface {
@@ -1666,7 +1670,7 @@ fn edges_drawn(hex: &str, steps: &[(f64, Option<&str>)]) -> Vec<Vec<([f32; 4], i
         },
         ..Default::default()
     };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
     let screen = Surface {
         width: 160.,
         height: 96.,
@@ -1732,6 +1736,33 @@ fn an_element_removed_while_it_enters_leaves_from_where_it_is() {
             let [(w, a)] = drawn[..] else { panic!("one box in each frame: {boxes:?}") };
             assert!((w - width).abs() <= 1 && (a - alpha).abs() <= 1, "{boxes:?}");
         }
+    }
+}
+
+#[test]
+fn a_filled_path_keeps_changing_shape_while_its_parent_leaves() {
+    let source = r##"
+        state shown = true
+        on hide() { shown = false }
+        ZStack {
+            if shown {
+                ZStack {
+                    Path("M0 0H12V16H0Z").contentMode("original").fillRule("evenOdd").fill("#ffffff")BORDER
+                        .frame(width: 40, height: 16)
+                        .keyframes(path: ["M0 0H8V16H0Z", "M0 0H40V16H0Z"], duration: 1, curve: "linear")
+                }.transition("|fade/1/linear")
+            }
+        }.frame(width: 160, height: 96)
+    "##;
+    for border in ["", r##".border("#ffffff", 2)"##] {
+        let bytes = compiled_document(&source.replace("BORDER", border));
+        let frames = page_edges(&bytes, &[(0.5, None), (0.5, Some("hide")), (0.75, None), (1.125, None), (1.5, None)]);
+        for (frame, width) in frames[..5].iter().zip([8., 24., 24., 32., 12.]) {
+            let widths: Vec<_> = frame.iter().map(|([x, _, right, _], _)| right - x).collect();
+            let expected = if border.is_empty() { vec![width] } else { vec![width, width + 2.] };
+            assert_eq!(widths, expected, "{border} {frames:?}");
+        }
+        assert!(frames[5].is_empty());
     }
 }
 
@@ -7102,10 +7133,10 @@ fn a_tinted_frames_emoji_leaves_its_place_empty_until_its_frames_come() {
 }
 
 fn scroll_band_document() -> Vec<u8> {
-    scroll_document(include_str!("scroll-band.loom"))
+    compiled_document(include_str!("scroll-band.loom"))
 }
 
-fn scroll_document(source: &str) -> Vec<u8> {
+fn compiled_document(source: &str) -> Vec<u8> {
     let options = loom_compiler::Options {
         trust: loom_compiler::Trust::App,
         prelude: None,
@@ -7338,7 +7369,7 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     let messages = include_str!("scroll-messages.loom");
     let cases = [&clipped[..], list, messages, &transparent].map(|source| (source, 4250., false));
     for (source, speed, sliced) in cases.into_iter().chain([list, messages].into_iter().flat_map(|source| [(source, 4250., true), (source, -4250., true)])) {
-        let bytes = scroll_document(source);
+        let bytes = compiled_document(source);
         let mut rows = KeptRows::open(&bytes, 0);
         let mut reference = KeptRows::open(&bytes, 0);
         rows.page.set_looks_ahead(sliced);

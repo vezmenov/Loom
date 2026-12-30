@@ -10344,6 +10344,21 @@ fn a_delayed_discrete_path_keeps_time_with_the_rest_of_its_stroke() {
 }
 
 #[test]
+fn a_filled_path_keeps_looping_without_a_stroke_during_an_exit() {
+    let path = r##"Path("M0 0H8V8Z").contentMode("original").fill("#ffffff").frame(width: 24, height: 8)"##;
+    let keys = r#"path: ["M0 0H8V8Z", "M0 0H24V8Z"], duration: 1, repeat: true, curve: "linear""#;
+    leaving(&format!("ZStack {{ {path}.keyframes({keys}) }}"), Default::default(), |scene| {
+        let slides = &scene.exits.slides;
+        let (part, at) = slides.places(scene.exits.sources[0].slides.clone()).next().unwrap();
+        assert!(slides.moves_path(scene.commands[at].element));
+        assert!(!slides.has_lines());
+        assert!(slides.line(part, 1.5).is_none());
+        let width = |now| slides.line_path(part, now).unwrap().points[1][0];
+        assert_eq!([1.25, 1.5, 2.].map(width), [12., 16., 8.]);
+    });
+}
+
+#[test]
 fn only_a_running_path_with_a_stroke_needs_line_geometry_on_exit() {
     let path = r#"Path("M0 3H20").frame(width: 40, height: 20)"#;
     let stroke = r##".border("#ffffff", 2)"##;

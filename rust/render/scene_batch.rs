@@ -2976,7 +2976,11 @@ impl Painter<'_> {
                 }));
                 batch.arc.set(scene.arc_at(at).map(|arc| (arc, offset)));
                 let result = with_path(data, offset, frame, fits, |place, verbs, points| {
-                    self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)
+                    self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)?;
+                    if batch.keeps_wholes && fill.is_some() && scene.exits.slides.moves_path(command.element) {
+                        super::exit_groups::keep_animated_fill(batch, item, place.then(canvas.t));
+                    }
+                    Ok::<_, Error>(())
                 });
                 batch.turn.take();
                 if batch.arc.take().is_some() {
